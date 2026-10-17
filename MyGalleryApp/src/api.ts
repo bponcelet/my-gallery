@@ -13,7 +13,7 @@ export type AssetScope =
   | { kind: "deleted" }
   | { kind: "import"; import_id: number };
 
-export type MediaFilter = "all" | "favorites" | "photos" | "videos";
+export type MediaFilter = "all" | "favorites" | "photos" | "videos" | "offloaded" | "not_backed_up";
 
 export type AssetQuery = {
   scope: AssetScope;
@@ -32,6 +32,8 @@ export type AssetTile = {
   thumb_version: number;
   favorite: boolean;
   duration: number | null;
+  offloaded: boolean;
+  backed_up: boolean;
 };
 
 export type AssetSummary = {
@@ -64,6 +66,43 @@ export type AssetSummary = {
   caption: string | null;
   keywords: string[];
   is_referenced: boolean;
+  offloaded: boolean;
+  offload_requested: boolean;
+  copies: Array<{ target_name: string; verified_at: string | null }>;
+};
+
+export type TargetStatus = {
+  id: number;
+  name: string;
+  kind: string;
+  location: string;
+  enabled: boolean;
+  online: boolean;
+  offline_reason: string | null;
+  verified: number;
+  total: number;
+  last_sync_at: string | null;
+  last_error: string | null;
+};
+
+export type SyncStatus = {
+  running: boolean;
+  phase: "verify" | "backup" | "snapshot" | "offload" | "recall" | "idle" | "";
+  target: string | null;
+  done: number;
+  total: number;
+  current: string | null;
+  last_run_at: string | null;
+  last_errors: string[];
+};
+
+export type StorageSummary = {
+  assets: number;
+  backed_up: number;
+  offloaded: number;
+  offload_pending: number;
+  recall_pending: number;
+  local_bytes: number;
 };
 
 export type AssetNeighbors = {
@@ -296,4 +335,23 @@ export const api = {
     invoke<TaskReport>("rebuild_thumbnails", { libraryPath }),
   exportAssets: (libraryPath: string, assetIds: number[], options: ExportOptions) =>
     invoke<TaskReport>("export_assets", { libraryPath, assetIds, options }),
+
+  listStorageTargets: (libraryPath: string) =>
+    invoke<TargetStatus[]>("list_storage_targets", { libraryPath }),
+  addStorageTarget: (libraryPath: string, name: string, location: string) =>
+    invoke<void>("add_storage_target", { libraryPath, name, location }),
+  updateStorageTarget: (libraryPath: string, targetId: number, changes: { name?: string; enabled?: boolean }) =>
+    invoke<void>("update_storage_target", { libraryPath, targetId, name: changes.name ?? null, enabled: changes.enabled ?? null }),
+  removeStorageTarget: (libraryPath: string, targetId: number) =>
+    invoke<void>("remove_storage_target", { libraryPath, targetId }),
+  syncNow: () => invoke<void>("sync_now"),
+  getSyncStatus: () => invoke<SyncStatus>("get_sync_status"),
+  storageSummary: (libraryPath: string) =>
+    invoke<StorageSummary>("storage_summary", { libraryPath }),
+  setOffload: (libraryPath: string, assetIds: number[], offload: boolean) =>
+    invoke<void>("set_offload", { libraryPath, assetIds, offload }),
+  fetchOriginal: (libraryPath: string, assetId: number) =>
+    invoke<string>("fetch_original", { libraryPath, assetId }),
+  clearOriginalCache: (libraryPath: string) =>
+    invoke<void>("clear_original_cache", { libraryPath }),
 };

@@ -10,7 +10,7 @@ export const libraryVersion = ref(0);
 export const albums = ref<AlbumSummary[]>([]);
 export const isLibraryEmpty = computed(() => assetCount.value === 0);
 
-let initialized: Promise<void> | null = null;
+let initialized: Promise<number> | null = null;
 
 export function requireLibraryPath(): string {
   if (!libraryPath.value) {
@@ -35,8 +35,12 @@ export async function notifyLibraryChanged() {
   await refreshAlbums();
 }
 
-/** Opens the configured library once; later calls await the same promise. */
-export function initLibrary(): Promise<void> {
+/**
+ * Opens the configured library once; later calls await the same promise.
+ * Resolves to the number of expired Recently Deleted items moved to the
+ * Recycle Bin / Trash.
+ */
+export function initLibrary(): Promise<number> {
   initialized ??= (async () => {
     const init = await api.initLibrary();
     libraryPath.value = init.path;
@@ -46,6 +50,7 @@ export function initLibrary(): Promise<void> {
     if (purged > 0) {
       await notifyLibraryChanged();
     }
+    return purged;
   })();
   return initialized;
 }

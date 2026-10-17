@@ -11,7 +11,7 @@ use std::{collections::HashSet, fs, path::Path, time::Duration};
 use crate::{fts, media, storage};
 
 pub const DB_FILE: &str = "library.sqlite";
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 const BACKUPS_DIR: &str = "backups";
 
 /// Opens (creating if needed) the database of a library and migrates it.
@@ -86,6 +86,7 @@ fn migrate(conn: &Connection, library_root: &Path) -> Result<(), String> {
             2 => migrate_v2_indexes(&tx)?,
             3 => migrate_v3_relative_paths(&tx, library_root)?,
             4 => migrate_v4_organization(&tx)?,
+            5 => migrate_v5_storage_targets(&tx)?,
             _ => return Err(format!("Unknown schema version {next}")),
         }
         tx.execute_batch(&format!("PRAGMA user_version = {next}"))
@@ -316,6 +317,73 @@ fn migrate_v4_organization(conn: &Connection) -> Result<(), String> {
     fts::reindex_all(conn)
 }
 
+/// Storage locations (external drives, NAS shares), verified copies of
+/// originals on them, and per-asset offload state.
+fn migrate_v5_storage_targets(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS storage_targets (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          location TEXT NOT NULL,
+          target_uuid TEXT NOT NULL,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT,
+          last_sync_at TEXT,
+          last_error TEXT
+        );
+        CREATE TABLE IF NOT EXISTS asset_copies (
+          asset_id INTEGER NOT NULL,
+          target_id INTEGER NOT NULL,
+          object_key TEXT NOT NULL,
+          size INTEGER,
+          verified_at TEXT,
+          PRIMARY KEY (asset_id, target_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_asset_copies_target ON asset_copies(target_id);
+        ALTER TABLE assets ADD COLUMN offloaded INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE assets ADD COLUMN offload_requested INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE libraries ADD COLUMN library_uuid TEXT;
+        ",
+    )
+    .map_err(|e| format!("Create storage tables: {e}"))?;
+    conn.execute(
+        "UPDATE libraries SET library_uuid = ?1 WHERE library_uuid IS NULL",
+        [new_uuid()],
+    )
+    .map_err(|e| format!("Assign library id: {e}"))?;
+    Ok(())
+}
+
+/// Random-enough identifier (hex) without an extra dependency.
+pub fn new_uuid() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let seed = format!("{nanos}-{}-{:p}", std::process::id(), &nanos);
+    media::sha256_bytes(seed.as_bytes())[..32].to_string()
+}
+
+pub fn library_uuid(conn: &Connection) -> Result<String, String> {
+    let existing: Option<String> = conn
+        .query_row("SELECT library_uuid FROM libraries LIMIT 1", [], |row| row.get(0))
+        .optional()
+        .map_err(|e| format!("Read library id: {e}"))?
+        .flatten();
+    match existing {
+        Some(uuid) => Ok(uuid),
+        None => {
+            let uuid = new_uuid();
+            conn.execute("UPDATE libraries SET library_uuid = ?1", [&uuid])
+                .map_err(|e| format!("Assign library id: {e}"))?;
+            Ok(uuid)
+        }
+    }
+}
+
 /// Records the library row on first open.
 pub fn ensure_library_row(conn: &Connection, library_root: &Path) -> Result<(), String> {
     let exists: Option<i64> = conn
@@ -324,11 +392,12 @@ pub fn ensure_library_row(conn: &Connection, library_root: &Path) -> Result<(), 
         .map_err(|e| format!("Query libraries: {e}"))?;
     if exists.is_none() {
         conn.execute(
-            "INSERT INTO libraries (path, created_at, schema_version) VALUES (?1, ?2, ?3)",
+            "INSERT INTO libraries (path, created_at, schema_version, library_uuid) VALUES (?1, ?2, ?3, ?4)",
             (
                 storage::path_string(library_root),
                 Local::now().to_rfc3339(),
                 SCHEMA_VERSION.to_string(),
+                new_uuid(),
             ),
         )
         .map_err(|e| format!("Insert library: {e}"))?;

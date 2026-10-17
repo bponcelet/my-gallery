@@ -1,19 +1,25 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { open } from "@tauri-apps/plugin-dialog";
+import { computed, onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
+import { ask, open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { rebuildThumbnails } from "../composables/useActions";
-import { libraryPath, mergeLibrary, moveLibrary } from "../stores/library";
+import { api, type TargetStatus } from "../api";
+import { promptText, rebuildThumbnails } from "../composables/useActions";
+import { formatDate, formatFileSize } from "../format";
+import { refreshStorage, summary, syncStatus, targets } from "../stores/storage";
+import { libraryPath, mergeLibrary, moveLibrary, requireLibraryPath } from "../stores/library";
 import { MAX_TILE_SIZE, MIN_TILE_SIZE, settings, updateSettings } from "../stores/settings";
 
-type Tab = "general" | "import" | "viewer" | "advanced";
+type Tab = "general" | "storage" | "import" | "viewer" | "advanced";
 const tabs: Array<{ id: Tab; label: string }> = [
   { id: "general", label: "General" },
+  { id: "storage", label: "Storage" },
   { id: "import", label: "Import" },
   { id: "viewer", label: "Viewing" },
   { id: "advanced", label: "Advanced" },
 ];
-const tab = ref<Tab>("general");
+const route = useRoute();
+const tab = ref<Tab>(tabs.some((t) => t.id === route.query.tab) ? (route.query.tab as Tab) : "general");
 const status = ref("");
 const busy = ref(false);
 
@@ -47,6 +53,66 @@ async function rebuild() {
     return "Thumbnails rebuilt.";
   });
 }
+
+// --- Storage locations --------------------------------------------------------
+
+const newTargetName = ref("NAS");
+
+async function addTarget() {
+  const location = await open({ directory: true, multiple: false, title: "Choose the backup folder (NAS share or drive)" });
+  if (!location || Array.isArray(location)) return;
+  await withStatus("Adding storage location…", async () => {
+    await api.addStorageTarget(requireLibraryPath(), newTargetName.value, location);
+    await refreshStorage();
+    return "Storage location added. Backup has started.";
+  });
+}
+
+async function toggleTarget(target: TargetStatus) {
+  await api.updateStorageTarget(requireLibraryPath(), target.id, { enabled: !target.enabled });
+  await refreshStorage();
+}
+
+async function renameTarget(target: TargetStatus) {
+  const name = await promptText("Rename Storage Location", target.name, "Rename");
+  if (name) {
+    await api.updateStorageTarget(requireLibraryPath(), target.id, { name });
+    await refreshStorage();
+  }
+}
+
+async function removeTarget(target: TargetStatus) {
+  const confirmed = await ask(
+    `Stop using “${target.name}”? Files already copied there are left in place.`,
+    { title: "Remove Storage Location", kind: "warning", okLabel: "Remove", cancelLabel: "Cancel" }
+  );
+  if (!confirmed) return;
+  await withStatus("Removing storage location…", async () => {
+    await api.removeStorageTarget(requireLibraryPath(), target.id);
+    await refreshStorage();
+    return `“${target.name}” removed.`;
+  });
+}
+
+async function syncNow() {
+  await api.syncNow();
+  status.value = "Backup started.";
+}
+
+async function clearCache() {
+  await withStatus("Clearing downloaded originals…", async () => {
+    await api.clearOriginalCache(requireLibraryPath());
+    return "Downloaded originals cleared.";
+  });
+}
+
+const backupLine = computed(() => {
+  const s = summary.value;
+  if (!s) return "";
+  return `${s.backed_up} of ${s.assets} items backed up · ${s.offloaded} offloaded · ${formatFileSize(s.local_bytes)} of originals on this computer`;
+});
+
+onMounted(refreshStorage);
 
 function revealLibrary() {
   if (libraryPath.value) void revealItemInDir(libraryPath.value);
@@ -107,6 +173,71 @@ function revealLibrary() {
             <option :value="90">90 days</option>
           </select>
         </label>
+      </section>
+    </div>
+
+    <div v-else-if="tab === 'storage'" class="settings-grid">
+      <section class="settings-card wide">
+        <h3>Backup and offload</h3>
+        <p class="settings-subtitle">
+          Every photo and video is copied to each storage location and checked with its SHA-256 checksum. Originals stay on
+          this computer unless you choose “Offload Original”: they are then removed locally only once a verified copy is
+          reachable, and a preview is kept for viewing.
+        </p>
+        <p v-if="backupLine" class="settings-path">{{ backupLine }}</p>
+        <p v-if="syncStatus?.running" class="settings-subtitle">
+          {{ syncStatus.phase }} {{ syncStatus.done }}/{{ syncStatus.total }}
+          <template v-if="syncStatus.current"> · {{ syncStatus.current }}</template>
+        </p>
+        <div v-if="syncStatus?.last_errors.length" class="storage-errors">
+          <div v-for="error in syncStatus.last_errors.slice(0, 5)" :key="error">{{ error }}</div>
+        </div>
+        <div class="detail-actions">
+          <button class="primary" :disabled="targets.length === 0" @click="syncNow">Back Up Now</button>
+          <button class="ghost" @click="clearCache">Clear Downloaded Originals</button>
+        </div>
+      </section>
+
+      <section v-for="target in targets" :key="target.id" class="settings-card">
+        <h3>
+          {{ target.name }}
+          <span class="storage-badge" :class="target.online ? (target.enabled ? 'online' : 'paused') : 'offline'">
+            {{ !target.enabled ? "Paused" : target.online ? "Online" : "Offline" }}
+          </span>
+        </h3>
+        <div class="settings-path">{{ target.location }}</div>
+        <progress :value="target.verified" :max="Math.max(1, target.total)"></progress>
+        <p class="settings-subtitle">
+          {{ target.verified }} of {{ target.total }} items backed up
+          <template v-if="target.last_sync_at"> · last backup {{ formatDate(target.last_sync_at) }}</template>
+        </p>
+        <p v-if="!target.online && target.offline_reason" class="storage-error">{{ target.offline_reason }}</p>
+        <p v-else-if="target.last_error" class="storage-error">{{ target.last_error }}</p>
+        <div class="detail-actions">
+          <button class="ghost" @click="toggleTarget(target)">{{ target.enabled ? "Pause" : "Resume" }}</button>
+          <button class="ghost" @click="renameTarget(target)">Rename</button>
+          <button class="ghost" @click="removeTarget(target)">Remove</button>
+        </div>
+      </section>
+
+      <section class="settings-card">
+        <h3>Add a storage location</h3>
+        <label class="settings-field">
+          <span>Name</span>
+          <input v-model="newTargetName" class="detail-select" placeholder="NAS" />
+        </label>
+        <button class="primary" :disabled="busy || !newTargetName.trim()" @click="addTarget">Choose Folder…</button>
+        <p class="settings-subtitle">
+          <strong>Synology NAS:</strong> in DSM, create a shared folder (for example <code>MyGallery</code>) under
+          Control Panel › Shared Folder and check that SMB is enabled under File Services. On Windows, type
+          <code>\\&lt;nas-name&gt;\MyGallery</code> in the address bar of the folder dialog (or pick a mapped
+          drive). On a Mac, connect with Finder › Go › Connect to Server (<code>smb://&lt;nas-name&gt;/MyGallery</code>),
+          then choose <code>/Volumes/MyGallery</code>.
+        </p>
+        <p class="settings-subtitle">
+          External drives work the same way. When a location is unplugged or the NAS is off, backups wait and nothing is
+          offloaded.
+        </p>
       </section>
     </div>
 
@@ -195,6 +326,46 @@ function revealLibrary() {
 </template>
 
 <style scoped>
+.settings-card.wide {
+  grid-column: 1 / -1;
+}
+
+.storage-badge {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+
+.storage-badge.online {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.storage-badge.offline {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.storage-badge.paused {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.storage-error,
+.storage-errors {
+  margin: 0;
+  font-size: 12px;
+  color: #b91c1c;
+  overflow-wrap: anywhere;
+}
+
+progress {
+  width: 100%;
+}
+
 .settings-field {
   display: flex;
   flex-direction: column;

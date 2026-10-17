@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { api, type AssetSummary } from "../api";
-import { openAdjustDate, setFavorite } from "../composables/useActions";
+import { openAdjustDate, setFavorite, setOffload } from "../composables/useActions";
+import { targets } from "../stores/storage";
 import { formatDate, formatDuration, formatFileSize } from "../format";
 import { libraryPath, notifyLibraryChanged, requireLibraryPath } from "../stores/library";
 
@@ -65,6 +66,15 @@ function onKeywordKey(event: KeyboardEvent) {
 function removeKeyword(name: string) {
   saveKeywords(props.asset.keywords.filter((keyword) => keyword !== name));
 }
+
+const storageState = computed(() => {
+  const asset = props.asset;
+  if (asset.is_referenced) return "Original referenced in place (not managed by storage locations)";
+  if (asset.offloaded && !asset.offload_requested) return "Downloading the original when a storage location is reachable";
+  if (asset.offloaded) return "Original offloaded · a preview is kept on this computer";
+  if (asset.offload_requested) return "Offload pending · waiting for a verified backup";
+  return "Original on this computer";
+});
 
 const isRotatedSideways = computed(() => props.asset.rotation % 2 === 1);
 const dimensions = computed(() => {
@@ -149,6 +159,22 @@ const exposureLine = computed(() =>
       <div v-if="camera" class="info-strong">{{ camera }}</div>
       <div v-if="asset.lens_model" class="info-muted">{{ asset.lens_model }}</div>
       <div v-if="exposureLine" class="info-muted">{{ exposureLine }}</div>
+    </div>
+
+    <div v-if="targets.length > 0 || asset.offloaded" class="info-group">
+      <div class="info-label">Storage</div>
+      <div class="info-muted">{{ storageState }}</div>
+      <div v-for="copy in asset.copies" :key="copy.target_name" class="info-muted">
+        {{ copy.verified_at ? "✓" : "…" }} {{ copy.target_name }}
+        {{ copy.verified_at ? `verified ${formatDate(copy.verified_at)}` : "(verifying)" }}
+      </div>
+      <div v-if="asset.copies.length === 0 && !asset.is_referenced" class="info-muted">Not backed up yet</div>
+      <div v-if="!asset.is_referenced" class="info-actions">
+        <button v-if="asset.offload_requested" class="link" @click="setOffload([asset.id], false)">
+          Keep Original on This Computer
+        </button>
+        <button v-else class="link" @click="setOffload([asset.id], true)">Offload Original</button>
+      </div>
     </div>
 
     <div class="info-group">
@@ -251,6 +277,11 @@ const exposureLine = computed(() =>
 
 .info-break {
   overflow-wrap: anywhere;
+}
+
+.info-actions {
+  display: flex;
+  gap: 10px;
 }
 
 .link {

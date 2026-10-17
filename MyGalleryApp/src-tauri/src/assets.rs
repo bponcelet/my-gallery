@@ -8,7 +8,7 @@ use std::{fs, path::Path};
 use crate::{
     fts, media,
     models::{
-        AssetNeighbors, AssetQuery, AssetScope, AssetSummary, AssetTile, DateAdjustment,
+        AssetCopy, AssetNeighbors, AssetQuery, AssetScope, AssetSummary, AssetTile, DateAdjustment,
         Granularity, MediaFilter, TimelineGroup,
     },
     storage,
@@ -67,6 +67,8 @@ impl QuerySql {
             MediaFilter::Favorites => filter.push_str(" AND a.favorite = 1"),
             MediaFilter::Photos => filter.push_str(" AND COALESCE(a.media_type, 'image') = 'image'"),
             MediaFilter::Videos => filter.push_str(" AND a.media_type = 'video'"),
+            MediaFilter::Offloaded => filter.push_str(" AND a.offloaded = 1"),
+            MediaFilter::NotBackedUp => filter.push_str(&format!(" AND NOT {BACKED_UP}")),
         }
         if let Some(expression) = query.search.as_deref().and_then(fts::match_expression) {
             filter.push_str(" AND a.id IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH :search)");
@@ -109,11 +111,17 @@ fn tile_from_row(row: &Row<'_>, root: &Path) -> rusqlite::Result<AssetTile> {
         thumb_version: row.get(4)?,
         favorite: row.get(5)?,
         duration: row.get(6)?,
+        offloaded: row.get(7)?,
+        backed_up: row.get(8)?,
     })
 }
 
-const TILE_COLUMNS: &str =
-    "a.id, a.file_name, a.media_type, v.rel_path, a.thumb_version, a.favorite, a.duration";
+/// True when the asset has a verified copy on a storage target.
+const BACKED_UP: &str =
+    "EXISTS (SELECT 1 FROM asset_copies c WHERE c.asset_id = a.id AND c.verified_at IS NOT NULL)";
+
+const TILE_COLUMNS: &str = "a.id, a.file_name, a.media_type, v.rel_path, a.thumb_version, a.favorite, a.duration,
+    a.offloaded, EXISTS (SELECT 1 FROM asset_copies c WHERE c.asset_id = a.id AND c.verified_at IS NOT NULL)";
 const THUMB_JOIN: &str =
     "LEFT JOIN asset_variants v ON v.asset_id = a.id AND v.variant_type = 'medium_thumb'";
 
@@ -303,7 +311,7 @@ pub fn get(conn: &Connection, root: &Path, asset_id: i64) -> Result<Option<Asset
                     a.imported_at, v.rel_path, a.thumb_version, a.width, a.height, a.duration,
                     a.captured_at, a.camera_make, a.camera_model, a.lens_model, a.f_number,
                     a.exposure_time, a.iso, a.focal_length, a.deleted_at, a.favorite, a.hidden,
-                    a.rotation, a.title, a.caption
+                    a.rotation, a.title, a.caption, a.offloaded, a.offload_requested
              FROM assets a
              LEFT JOIN asset_variants v ON v.asset_id = a.id AND v.variant_type = 'medium_thumb'
              LEFT JOIN asset_variants p ON p.asset_id = a.id AND p.variant_type = 'preview'
@@ -345,7 +353,10 @@ pub fn get(conn: &Connection, root: &Path, asset_id: i64) -> Result<Option<Asset
                     rotation: row.get(24)?,
                     title: row.get(25)?,
                     caption: row.get(26)?,
+                    offloaded: row.get(27)?,
+                    offload_requested: row.get(28)?,
                     keywords: Vec::new(),
+                    copies: Vec::new(),
                 })
             },
         )
@@ -355,7 +366,22 @@ pub fn get(conn: &Connection, root: &Path, asset_id: i64) -> Result<Option<Asset
         return Ok(None);
     };
     summary.keywords = asset_keywords(conn, asset_id)?;
+    summary.copies = asset_copies(conn, asset_id)?;
     Ok(Some(summary))
+}
+
+fn asset_copies(conn: &Connection, asset_id: i64) -> Result<Vec<AssetCopy>, String> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT t.name, c.verified_at FROM asset_copies c JOIN storage_targets t ON t.id = c.target_id
+             WHERE c.asset_id = ?1 ORDER BY t.id",
+        )
+        .map_err(|e| format!("Prepare copies: {e}"))?;
+    let rows = stmt
+        .query_map([asset_id], |row| Ok(AssetCopy { target_name: row.get(0)?, verified_at: row.get(1)? }))
+        .map_err(|e| format!("Query copies: {e}"))?;
+    rows.collect::<Result<_, _>>()
+        .map_err(|e| format!("Read copy: {e}"))
 }
 
 pub fn find_by_sha(conn: &Connection, sha256: &str) -> Result<Option<i64>, String> {
@@ -631,15 +657,38 @@ fn set_deleted_at(conn: &mut Connection, asset_ids: &[i64], value: Option<String
     tx.commit().map_err(|e| format!("Commit update: {e}"))
 }
 
+/// How purged originals leave the library.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Disposal {
+    /// Moved to the Recycle Bin / Trash (falls back to deleting when the
+    /// volume has none, e.g. some network shares).
+    Trash,
+    /// Deleted immediately (tests).
+    Delete,
+}
+
+fn dispose(path: &Path, disposal: Disposal) {
+    if disposal == Disposal::Trash && trash::delete(path).is_ok() {
+        return;
+    }
+    if let Err(err) = fs::remove_file(path) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("[purge] could not remove {}: {err}", path.display());
+        }
+    }
+}
+
 /// Permanently removes deleted assets: all of them, or those deleted more than
-/// `retention_days` ago. Files are removed only after the DB commit, so a
+/// `retention_days` ago. Originals go through `disposal`; thumbnails and
+/// previews are deleted. Files are removed only after the DB commit, so a
 /// failure never leaves rows pointing to missing files. Originals referenced
-/// outside the library are never deleted.
+/// outside the library are never touched, nor are copies on storage targets.
 pub fn purge_deleted(
     conn: &mut Connection,
     root: &Path,
     purge_all: bool,
     retention_days: i64,
+    disposal: Disposal,
 ) -> Result<u64, String> {
     let cutoff = if purge_all {
         // Every deleted_at value sorts before this.
@@ -658,23 +707,24 @@ pub fn purge_deleted(
         rows.collect::<Result<_, _>>()
             .map_err(|e| format!("Read purge id: {e}"))?
     };
-    let mut keys: Vec<String> = Vec::new();
+    let mut files: Vec<(String, bool)> = Vec::new();
     for asset_id in &ids {
         {
             let mut stmt = tx
-                .prepare_cached("SELECT rel_path FROM asset_variants WHERE asset_id = ?1")
+                .prepare_cached("SELECT rel_path, variant_type = 'original' FROM asset_variants WHERE asset_id = ?1")
                 .map_err(|e| format!("Prepare variant paths: {e}"))?;
             let rows = stmt
-                .query_map([asset_id], |row| row.get::<_, String>(0))
+                .query_map([asset_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))
                 .map_err(|e| format!("Query variant paths: {e}"))?;
-            for key in rows {
-                keys.push(key.map_err(|e| format!("Read variant path: {e}"))?);
+            for file in rows {
+                files.push(file.map_err(|e| format!("Read variant path: {e}"))?);
             }
         }
         for table_sql in [
             "DELETE FROM asset_variants WHERE asset_id = ?1",
             "DELETE FROM album_assets WHERE asset_id = ?1",
             "DELETE FROM asset_keywords WHERE asset_id = ?1",
+            "DELETE FROM asset_copies WHERE asset_id = ?1",
             "DELETE FROM assets WHERE id = ?1",
         ] {
             tx.execute(table_sql, [asset_id])
@@ -684,16 +734,12 @@ pub fn purge_deleted(
     }
     tx.commit().map_err(|e| format!("Commit purge: {e}"))?;
 
-    for key in keys {
+    for (key, is_original) in files {
         let path = storage::resolve(root, &key);
-        if !path.starts_with(root) {
+        if !path.starts_with(root) || !path.exists() {
             continue;
         }
-        if let Err(err) = fs::remove_file(&path) {
-            if err.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("[purge] could not remove {}: {err}", path.display());
-            }
-        }
+        dispose(&path, if is_original { disposal } else { Disposal::Delete });
     }
     Ok(ids.len() as u64)
 }
@@ -870,8 +916,8 @@ pub mod tests {
         assert_eq!(count(&conn, &album)?, 1);
 
         soft_delete(&mut conn, &[a])?;
-        assert_eq!(purge_deleted(&mut conn, root, false, 30)?, 0);
-        assert_eq!(purge_deleted(&mut conn, root, true, 30)?, 1);
+        assert_eq!(purge_deleted(&mut conn, root, false, 30, Disposal::Delete)?, 0);
+        assert_eq!(purge_deleted(&mut conn, root, true, 30, Disposal::Delete)?, 1);
         assert!(get(&conn, root, a)?.is_none());
         assert!(!original.exists());
         let indexed: i64 = conn

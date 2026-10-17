@@ -10,6 +10,7 @@ mod library;
 mod media;
 mod models;
 mod storage;
+mod sync;
 mod thumbnails;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -18,6 +19,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(import::ImportState::default())
+        .manage(sync::SyncEngine::default())
+        .setup(|app| {
+            sync::start(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::init_library,
             commands::set_library_path,
@@ -57,6 +63,16 @@ pub fn run() {
             commands::report_thumbnail_failure,
             commands::rebuild_thumbnails,
             commands::export_assets,
+            commands::list_storage_targets,
+            commands::add_storage_target,
+            commands::update_storage_target,
+            commands::remove_storage_target,
+            commands::sync_now,
+            commands::get_sync_status,
+            commands::storage_summary,
+            commands::set_offload,
+            commands::fetch_original,
+            commands::clear_original_cache,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

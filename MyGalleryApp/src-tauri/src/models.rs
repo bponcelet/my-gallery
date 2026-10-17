@@ -38,6 +38,18 @@ pub struct AssetSummary {
     pub keywords: Vec<String>,
     /// True when the original lives outside the library (referenced import).
     pub is_referenced: bool,
+    /// The original is only on storage targets (a local preview remains).
+    pub offloaded: bool,
+    /// The user asked to offload the original (pending until backed up).
+    pub offload_requested: bool,
+    /// Storage targets holding a copy of the original.
+    pub copies: Vec<AssetCopy>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct AssetCopy {
+    pub target_name: String,
+    pub verified_at: Option<String>,
 }
 
 /// Lightweight row used to render grid tiles.
@@ -51,6 +63,9 @@ pub struct AssetTile {
     pub thumb_version: i64,
     pub favorite: bool,
     pub duration: Option<f64>,
+    pub offloaded: bool,
+    /// At least one verified copy on a storage target.
+    pub backed_up: bool,
 }
 
 /// The base set of assets a view shows.
@@ -76,6 +91,8 @@ pub enum MediaFilter {
     Favorites,
     Photos,
     Videos,
+    Offloaded,
+    NotBackedUp,
 }
 
 /// A scope plus filter, full-text search and sort order.

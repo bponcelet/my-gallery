@@ -13,6 +13,7 @@ import {
   type TaskReport,
 } from "../api";
 import { notifyLibraryChanged, refreshAlbums, requireLibraryPath } from "../stores/library";
+import { refreshStorage, targets } from "../stores/storage";
 
 type PromptState = {
   open: boolean;
@@ -172,10 +173,36 @@ export async function adjustDates(ids: number[], adjustment: DateAdjustment) {
   await notifyLibraryChanged();
 }
 
+// --- Storage -----------------------------------------------------------------
+
+/**
+ * Offloads originals (removed locally once a verified copy is on a reachable
+ * storage location) or keeps them on this computer (downloaded back).
+ */
+export async function setOffload(ids: number[], offload: boolean) {
+  if (ids.length === 0) return;
+  if (offload && targets.value.length === 0) {
+    showNotice("Add a storage location in Settings › Storage before offloading originals.");
+    return;
+  }
+  await api.setOffload(requireLibraryPath(), ids, offload);
+  await Promise.all([notifyLibraryChanged(), refreshStorage()]);
+  showNotice(
+    offload
+      ? `${plural(ids.length, "original")} will be offloaded once backed up to a reachable storage location.`
+      : `${plural(ids.length, "original")} will be kept on this computer.`
+  );
+}
+
 export async function revealInFolder(id: number) {
   const asset = await api.getAsset(requireLibraryPath(), id);
-  if (asset) {
-    await revealItemInDir(asset.original_path);
+  if (!asset) return;
+  try {
+    // Offloaded originals are fetched first, then shown from the local cache.
+    const path = asset.offloaded ? await api.fetchOriginal(requireLibraryPath(), id) : asset.original_path;
+    await revealItemInDir(path);
+  } catch (error) {
+    showNotice(String(error));
   }
 }
 

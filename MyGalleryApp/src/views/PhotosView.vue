@@ -28,6 +28,7 @@ import {
   revealInFolder,
   rotate,
   setHidden,
+  setOffload,
   toggleFavorite,
 } from "../composables/useActions";
 import { formatDate, formatGroupLabel } from "../format";
@@ -356,6 +357,8 @@ onBeforeUnmount(() => {
           <option value="favorites">Favorites</option>
           <option value="photos">Photos</option>
           <option value="videos">Videos</option>
+          <option value="offloaded">Offloaded</option>
+          <option value="not_backed_up">Not Backed Up</option>
         </select>
         <select
           v-if="!isDeleted"
@@ -426,6 +429,9 @@ onBeforeUnmount(() => {
         <button class="context-item neutral" @click="run((ids) => openExport(ids))">Export…</button>
         <button class="context-item neutral" @click="run((ids) => openExport(ids, true))">Export Unmodified Original…</button>
         <button class="context-item neutral" @click="run((ids) => revealInFolder(ids[0]))">Show in File Manager</button>
+        <div class="context-separator"></div>
+        <button class="context-item neutral" @click="run((ids) => setOffload(ids, true))">Offload Original</button>
+        <button class="context-item neutral" @click="run((ids) => setOffload(ids, false))">Keep Original on This Computer</button>
         <div class="context-separator"></div>
         <button v-if="isHidden" class="context-item neutral" @click="run((ids) => setHidden(ids, false), true)">Unhide</button>
         <button v-else class="context-item neutral" @click="run((ids) => setHidden(ids, true), true)">Hide</button>

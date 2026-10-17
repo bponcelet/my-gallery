@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{media, models::TaskReport, storage};
+use crate::{media, models::TaskReport, sync};
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "snake_case")]
@@ -66,9 +66,9 @@ pub struct ExportOptions {
 }
 
 struct ExportItem {
+    id: i64,
     file_name: String,
     title: Option<String>,
-    original_key: String,
     media_type: String,
     rotation: i64,
     sort_key: String,
@@ -77,7 +77,7 @@ struct ExportItem {
 fn load_items(conn: &Connection, asset_ids: &[i64]) -> Result<Vec<ExportItem>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT file_name, title, original_key, COALESCE(media_type, 'image'), rotation,
+            "SELECT id, file_name, title, COALESCE(media_type, 'image'), rotation,
                     COALESCE(captured_at, imported_at, '')
              FROM assets WHERE id = ?1",
         )
@@ -87,9 +87,9 @@ fn load_items(conn: &Connection, asset_ids: &[i64]) -> Result<Vec<ExportItem>, S
         let item = stmt
             .query_row([asset_id], |row| {
                 Ok(ExportItem {
-                    file_name: row.get(0)?,
-                    title: row.get(1)?,
-                    original_key: row.get(2)?,
+                    id: row.get(0)?,
+                    file_name: row.get(1)?,
+                    title: row.get(2)?,
                     media_type: row.get(3)?,
                     rotation: row.get(4)?,
                     sort_key: row.get(5)?,
@@ -165,9 +165,17 @@ fn render(original: &Path, item: &ExportItem, options: &ExportOptions, dest: &Pa
     }
 }
 
-/// Exports one asset; returns the written path.
-fn export_item(root: &Path, item: &ExportItem, stem: &str, folder: &Path, options: &ExportOptions) -> Result<PathBuf, String> {
-    let original = storage::resolve(root, &item.original_key);
+/// Exports one asset; returns the written path. Offloaded originals are
+/// fetched from a storage location first.
+fn export_item(
+    conn: &Connection,
+    root: &Path,
+    item: &ExportItem,
+    stem: &str,
+    folder: &Path,
+    options: &ExportOptions,
+) -> Result<PathBuf, String> {
+    let original = sync::local_original(conn, root, item.id)?;
     if !original.is_file() {
         return Err("original file is missing".into());
     }
@@ -216,7 +224,7 @@ pub fn export_assets(
         let folder = target_folder(&destination, options.subfolders, &item.sort_key);
         let result = fs::create_dir_all(&folder)
             .map_err(|e| format!("Create {}: {e}", folder.display()))
-            .and_then(|_| export_item(root, item, &sanitize(&stem), &folder, options));
+            .and_then(|_| export_item(conn, root, item, &sanitize(&stem), &folder, options));
         match result {
             Ok(_) => report.succeeded += 1,
             Err(err) => report.failed.push(format!("{}: {err}", item.file_name)),
@@ -233,7 +241,7 @@ mod tests {
         db,
         import::{import_one, ImportContext, ImportOutcome},
         models::ImportCandidate,
-        thumbnails,
+        storage, thumbnails,
     };
     use image::GenericImageView;
     use tempfile::tempdir;

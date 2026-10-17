@@ -19,6 +19,7 @@ import {
 } from "../stores/library";
 import { selectedIds } from "../stores/selection";
 import { loadSettings } from "../stores/settings";
+import { activityLabel, refreshStorage, syncStatus, watchSync } from "../stores/storage";
 
 const route = useRoute();
 const router = useRouter();
@@ -120,7 +121,13 @@ function closeMenus() {
 
 onMounted(async () => {
   window.addEventListener("click", closeMenus);
-  await Promise.all([initLibrary(), loadSettings()]);
+  const [purged] = await Promise.all([initLibrary(), loadSettings()]);
+  if (purged > 0) {
+    showNotice(
+      `${purged} item${purged === 1 ? "" : "s"} older than the Recently Deleted retention period ${purged === 1 ? "was" : "were"} moved to the Recycle Bin.`
+    );
+  }
+  void watchSync();
   if (route.name !== "import" && route.name !== "settings") {
     if (isLibraryEmpty.value) {
       await router.replace("/empty");
@@ -145,7 +152,10 @@ onMounted(async () => {
   void processPendingThumbnails();
 });
 
-watch(libraryVersion, () => void processPendingThumbnails());
+watch(libraryVersion, () => {
+  void processPendingThumbnails();
+  void refreshStorage();
+});
 
 onBeforeUnmount(() => {
   window.removeEventListener("click", closeMenus);
@@ -184,6 +194,15 @@ onBeforeUnmount(() => {
         <button class="sidebar-action" @click="newAlbum">+ New Album</button>
       </div>
       <div class="sidebar-footer">
+        <router-link
+          v-if="activityLabel"
+          to="/settings?tab=storage"
+          class="sidebar-activity"
+          :class="{ running: syncStatus?.running }"
+          :title="syncStatus?.current ?? ''"
+        >
+          {{ activityLabel }}
+        </router-link>
         <button class="sidebar-item" @click="openImportDialog">Import…</button>
         <router-link to="/settings" class="sidebar-item" :class="{ active: isActive('/settings') }">
           Settings
@@ -292,6 +311,20 @@ onBeforeUnmount(() => {
 
 .sidebar-action:hover {
   background: rgba(99, 102, 241, 0.28);
+}
+
+.sidebar-activity {
+  font-size: 11px;
+  color: #94a3b8;
+  text-decoration: none;
+  padding: 4px 10px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-activity.running {
+  color: #a5b4fc;
 }
 
 .sidebar-footer {

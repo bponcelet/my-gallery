@@ -16,6 +16,7 @@ import {
   revealInFolder,
   rotate,
   setHidden,
+  setOffload,
   toggleFavorite,
 } from "./useActions";
 import { selectedIds } from "../stores/selection";
@@ -68,6 +69,8 @@ export async function setupMenu(router: Router, actions: MenuActions) {
     item("Adjust Date and Time…", () => openAdjustDate(selection()), undefined, true),
     item("Add to Album…", () => openAlbumPicker(selection()), undefined, true),
     item("Copy Photo", actions.copyPhoto, "CmdOrCtrl+Shift+C", true),
+    item("Offload Original", () => setOffload(selection(), true), undefined, true),
+    item("Keep Original on This Computer", () => setOffload(selection(), false), undefined, true),
   ]);
   const [
     exportItem,
@@ -81,6 +84,8 @@ export async function setupMenu(router: Router, actions: MenuActions) {
     adjustDateItem,
     addToAlbumItem,
     copyPhotoItem,
+    offloadItem,
+    keepLocalItem,
   ] = selectionItems.map((entry) => entry.menuItem);
 
   const settingsItem = await MenuItem.new({
@@ -186,6 +191,9 @@ export async function setupMenu(router: Router, actions: MenuActions) {
         await separator(),
         adjustDateItem,
         addToAlbumItem,
+        await separator(),
+        offloadItem,
+        keepLocalItem,
         await separator(),
         hideItem,
       ],

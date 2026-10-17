@@ -53,6 +53,15 @@ pub fn generate(
     })
 }
 
+/// Writes a display preview of any decodable image and returns its key.
+pub fn write_preview_for(sha256: &str, original: &Path, root: &Path) -> Result<String, String> {
+    let exif = media::read_exif(original).unwrap_or_default();
+    let decoded = media::decode_image(original, &exif, Some(media::PREVIEW_EDGE))?;
+    let key = storage::preview_key(sha256)?;
+    media::write_preview(&decoded.image, &storage::resolve_for_write(root, &key)?)?;
+    Ok(key)
+}
+
 fn write_rotated_thumbnails(
     root: &Path,
     sha256: &str,
@@ -189,7 +198,7 @@ pub fn rebuild_all(
         let mut stmt = conn
             .prepare(
                 "SELECT id, sha256, original_key, rotation, file_name FROM assets
-                 WHERE COALESCE(media_type, 'image') = 'image' AND sha256 IS NOT NULL",
+                 WHERE COALESCE(media_type, 'image') = 'image' AND sha256 IS NOT NULL AND offloaded = 0",
             )
             .map_err(|e| format!("List images: {e}"))?;
         let rows = stmt

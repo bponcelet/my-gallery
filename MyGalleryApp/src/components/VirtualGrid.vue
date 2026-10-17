@@ -343,6 +343,7 @@ defineExpose({ focus: () => scroller.value?.focus(), scrollIndexIntoView });
               {{ placeholderLabel(cell.tile) }}
             </div>
             <span v-if="cell.tile.favorite" class="vgrid-favorite" title="Favorite">♥</span>
+            <span v-if="cell.tile.offloaded" class="vgrid-cloud" title="Original offloaded to a storage location">☁</span>
             <span v-if="cell.tile.media_type === 'video'" class="vgrid-badge">
               {{ formatDuration(cell.tile.duration) }}
             </span>
@@ -458,6 +459,18 @@ defineExpose({ focus: () => scroller.value?.focus(), scrollIndexIntoView });
   color: #ffffff;
   font-size: 15px;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+.vgrid-cloud {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.7);
+  color: #ffffff;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .vgrid-badge {

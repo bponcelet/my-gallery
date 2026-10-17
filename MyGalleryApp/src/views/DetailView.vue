@@ -23,6 +23,9 @@ const asset = ref<AssetSummary | null>(null);
 const neighbors = ref<AssetNeighbors>({ index: null, previous: null, next: null });
 const total = ref<number | null>(null);
 const isLoading = ref(true);
+/** Source of the video element; offloaded videos are fetched first. */
+const videoSrc = ref<string | null>(null);
+const mediaError = ref<string | null>(null);
 const previewFailed = ref(false);
 const showInfo = ref(true);
 const stage = ref<HTMLElement | null>(null);
@@ -43,9 +46,29 @@ async function load() {
   if (asset.value?.id !== loaded?.id) previewFailed.value = false;
   asset.value = loaded;
   neighbors.value = around;
+  void prepareVideo(loaded);
   total.value = count;
   isLoading.value = false;
   setSelection(loaded ? [loaded.id] : []);
+}
+
+async function prepareVideo(loaded: AssetSummary | null) {
+  mediaError.value = null;
+  if (!loaded || loaded.media_type !== "video") {
+    videoSrc.value = null;
+    return;
+  }
+  if (!loaded.offloaded) {
+    videoSrc.value = fileSrc(loaded.original_path);
+    return;
+  }
+  videoSrc.value = null;
+  try {
+    const path = await api.fetchOriginal(libraryPath.value ?? "", loaded.id);
+    if (asset.value?.id === loaded.id) videoSrc.value = fileSrc(path);
+  } catch (error) {
+    if (asset.value?.id === loaded.id) mediaError.value = String(error);
+  }
 }
 
 const heading = computed(() => asset.value?.title || asset.value?.file_name || "");
@@ -173,10 +196,14 @@ onBeforeUnmount(() => {
     <div class="detail-layout" :class="{ 'with-info': showInfo && asset }">
       <div ref="stage" class="detail-stage" @dblclick="toggleFullscreen">
         <template v-if="asset">
+          <div v-if="mediaError" class="detail-unsupported">{{ mediaError }}</div>
+          <div v-else-if="asset.media_type === 'video' && !videoSrc" class="detail-unsupported">
+            Fetching the original…
+          </div>
           <video
-            v-if="asset.media_type === 'video'"
+            v-else-if="asset.media_type === 'video'"
             :key="asset.id"
-            :src="fileSrc(asset.original_path)"
+            :src="videoSrc ?? undefined"
             :style="mediaStyle"
             :autoplay="settings.autoplay_videos"
             controls

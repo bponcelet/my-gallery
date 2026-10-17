@@ -477,7 +477,7 @@ mod tests {
 
         // Purging a referenced asset never deletes the user's file.
         assets::soft_delete(&mut conn, &[id])?;
-        assets::purge_deleted(&mut conn, &library_root, true, 30)?;
+        assets::purge_deleted(&mut conn, &library_root, true, 30, assets::Disposal::Delete)?;
         assert!(source.exists());
         Ok(())
     }

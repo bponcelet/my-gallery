@@ -21,7 +21,9 @@ use crate::{
         ImportSummary, LibraryInit, ScanProgress, TaskProgress, TaskReport, ThumbnailRequest,
         TimelineGroup,
     },
-    storage, thumbnails,
+    storage,
+    sync::{self, targets::{self, TargetStatus}, StorageSummary, SyncEngine, SyncStatus},
+    thumbnails,
 };
 
 const MAX_PAGE_SIZE: i64 = 2000;
@@ -216,7 +218,7 @@ pub async fn purge_deleted_assets(app: tauri::AppHandle, library_path: String, p
     blocking(move || {
         let retention_days = config::settings(&app)?.deleted_retention_days;
         let root = PathBuf::from(library_path);
-        assets::purge_deleted(&mut db::open(&root)?, &root, purge_all, retention_days)
+        assets::purge_deleted(&mut db::open(&root)?, &root, purge_all, retention_days, assets::Disposal::Trash)
     })
     .await
 }
@@ -342,6 +344,8 @@ pub fn import_selected_assets(
                 job.errors.push(error);
             }
         }
+        // Back up the new items.
+        app.state::<SyncEngine>().wake();
     });
     Ok(import_id)
 }
@@ -416,4 +420,87 @@ pub async fn export_assets(
         })
     })
     .await
+}
+
+// ---------------------------------------------------------------------------
+// Storage locations, backup and offload
+// ---------------------------------------------------------------------------
+
+#[tauri::command(async)]
+pub fn list_storage_targets(library_path: String) -> Result<Vec<TargetStatus>, String> {
+    targets::statuses(&db::open(&PathBuf::from(library_path))?)
+}
+
+#[tauri::command(async)]
+pub fn add_storage_target(
+    app: tauri::AppHandle,
+    library_path: String,
+    name: String,
+    location: String,
+) -> Result<(), String> {
+    let root = PathBuf::from(library_path);
+    targets::add(&db::open(&root)?, &root, &name, &PathBuf::from(location))?;
+    app.state::<SyncEngine>().wake();
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn update_storage_target(
+    app: tauri::AppHandle,
+    library_path: String,
+    target_id: i64,
+    name: Option<String>,
+    enabled: Option<bool>,
+) -> Result<(), String> {
+    targets::update(&db::open(&PathBuf::from(library_path))?, target_id, name.as_deref(), enabled)?;
+    app.state::<SyncEngine>().wake();
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn remove_storage_target(library_path: String, target_id: i64) -> Result<(), String> {
+    targets::remove(&mut db::open(&PathBuf::from(library_path))?, target_id)
+}
+
+#[tauri::command(async)]
+pub fn sync_now(engine: State<'_, SyncEngine>) {
+    engine.wake();
+}
+
+#[tauri::command(async)]
+pub fn get_sync_status(engine: State<'_, SyncEngine>) -> SyncStatus {
+    engine.status()
+}
+
+#[tauri::command(async)]
+pub fn storage_summary(library_path: String) -> Result<StorageSummary, String> {
+    sync::summary(&db::open(&PathBuf::from(library_path))?)
+}
+
+/// Offload originals (`true`) or keep them on this computer (`false`).
+#[tauri::command(async)]
+pub fn set_offload(
+    engine: State<'_, SyncEngine>,
+    library_path: String,
+    asset_ids: Vec<i64>,
+    offload: bool,
+) -> Result<(), String> {
+    sync::set_offload(&mut db::open(&PathBuf::from(library_path))?, &asset_ids, offload)?;
+    engine.wake();
+    Ok(())
+}
+
+/// Local path of the full original, fetched from storage if offloaded.
+#[tauri::command]
+pub async fn fetch_original(library_path: String, asset_id: i64) -> Result<String, String> {
+    blocking(move || {
+        let root = PathBuf::from(library_path);
+        sync::local_original(&db::open(&root)?, &root, asset_id).map(|path| storage::path_string(&path))
+    })
+    .await
+}
+
+#[tauri::command(async)]
+pub fn clear_original_cache(library_path: String) -> Result<(), String> {
+    sync::clear_cache(&PathBuf::from(library_path))
 }
