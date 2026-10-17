@@ -1,0 +1,419 @@
+//! Tauri command handlers.
+//!
+//! Every command runs off the main thread: light database work uses
+//! `#[tauri::command(async)]`, and long-running work (hashing, decoding,
+//! copying files) runs on the blocking thread pool through [`blocking`].
+
+use std::{path::PathBuf, sync::atomic::Ordering};
+use tauri::{Emitter, Manager, State};
+
+use crate::{
+    albums,
+    assets::{self, Flag},
+    config::{self, Settings},
+    db,
+    export::{self, ExportOptions},
+    import::{self, ImportJobState, ImportState},
+    library,
+    models::{
+        AlbumSummary, AssetNeighbors, AssetQuery, AssetSummary, AssetTile, DateAdjustment,
+        Granularity, ImportCandidate, ImportOptions, ImportProgress, ImportScanResult, ImportStatus,
+        ImportSummary, LibraryInit, ScanProgress, TaskProgress, TaskReport, ThumbnailRequest,
+        TimelineGroup,
+    },
+    storage, thumbnails,
+};
+
+const MAX_PAGE_SIZE: i64 = 2000;
+
+async fn blocking<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|e| format!("Background task failed: {e}"))?
+}
+
+fn library_init(root: PathBuf, asset_count: i64) -> LibraryInit {
+    LibraryInit {
+        path: storage::path_string(&root),
+        asset_count,
+    }
+}
+
+fn emit_task_progress(app: &tauri::AppHandle, task: &str, done: u64, total: u64) {
+    let _ = app.emit("task_progress", TaskProgress { task: task.into(), done, total });
+}
+
+// ---------------------------------------------------------------------------
+// Library and settings
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn init_library(app: tauri::AppHandle) -> Result<LibraryInit, String> {
+    blocking(move || {
+        let mut settings = config::load(&app)?;
+        let root = config::library_root(&app)?;
+        let asset_count = library::open_or_create(&root)?;
+        let root_string = storage::path_string(&root);
+        if settings.library_path.as_deref() != Some(root_string.as_str()) {
+            settings.library_path = Some(root_string);
+            config::save(&app, &settings)?;
+        }
+        Ok(library_init(root, asset_count))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_library_path(app: tauri::AppHandle, new_path: String) -> Result<LibraryInit, String> {
+    blocking(move || {
+        let current = config::library_root(&app)?;
+        let moved = library::relocate(&current, &PathBuf::from(new_path))?;
+        let mut settings = config::load(&app)?;
+        settings.library_path = Some(storage::path_string(&moved));
+        config::save(&app, &settings)?;
+        let asset_count = library::open_or_create(&moved)?;
+        Ok(library_init(moved, asset_count))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn merge_library(library_path: String, source_path: String) -> Result<u64, String> {
+    blocking(move || library::merge(&PathBuf::from(library_path), &PathBuf::from(source_path))).await
+}
+
+#[tauri::command(async)]
+pub fn get_settings(app: tauri::AppHandle) -> Result<Settings, String> {
+    config::settings(&app)
+}
+
+#[tauri::command(async)]
+pub fn update_settings(app: tauri::AppHandle, settings: Settings) -> Result<Settings, String> {
+    config::save_settings(&app, settings)
+}
+
+// ---------------------------------------------------------------------------
+// Browsing
+// ---------------------------------------------------------------------------
+
+#[tauri::command(async)]
+pub fn count_assets(library_path: String, query: AssetQuery) -> Result<i64, String> {
+    assets::count(&db::open(&PathBuf::from(library_path))?, &query)
+}
+
+#[tauri::command(async)]
+pub fn list_assets(
+    library_path: String,
+    query: AssetQuery,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<AssetTile>, String> {
+    let root = PathBuf::from(library_path);
+    let conn = db::open(&root)?;
+    assets::list_tiles(&conn, &root, &query, offset.max(0), limit.clamp(0, MAX_PAGE_SIZE))
+}
+
+#[tauri::command(async)]
+pub fn list_asset_ids(
+    library_path: String,
+    query: AssetQuery,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<i64>, String> {
+    assets::list_ids(&db::open(&PathBuf::from(library_path))?, &query, offset.max(0), limit.max(0))
+}
+
+#[tauri::command(async)]
+pub fn get_asset(library_path: String, asset_id: i64) -> Result<Option<AssetSummary>, String> {
+    let root = PathBuf::from(library_path);
+    assets::get(&db::open(&root)?, &root, asset_id)
+}
+
+#[tauri::command(async)]
+pub fn get_asset_neighbors(
+    library_path: String,
+    query: AssetQuery,
+    asset_id: i64,
+) -> Result<AssetNeighbors, String> {
+    assets::neighbors(&db::open(&PathBuf::from(library_path))?, &query, asset_id)
+}
+
+#[tauri::command(async)]
+pub fn get_timeline(
+    library_path: String,
+    query: AssetQuery,
+    granularity: Granularity,
+    with_covers: bool,
+) -> Result<Vec<TimelineGroup>, String> {
+    let root = PathBuf::from(library_path);
+    assets::timeline_groups(&db::open(&root)?, &root, &query, granularity, with_covers)
+}
+
+#[tauri::command(async)]
+pub fn list_imports(library_path: String) -> Result<Vec<ImportSummary>, String> {
+    let root = PathBuf::from(library_path);
+    import::list_imports(&db::open(&root)?, &root)
+}
+
+// ---------------------------------------------------------------------------
+// Albums
+// ---------------------------------------------------------------------------
+
+#[tauri::command(async)]
+pub fn list_albums(library_path: String) -> Result<Vec<AlbumSummary>, String> {
+    albums::list(&db::open(&PathBuf::from(library_path))?)
+}
+
+#[tauri::command(async)]
+pub fn create_album(library_path: String, name: String) -> Result<AlbumSummary, String> {
+    albums::create(&db::open(&PathBuf::from(library_path))?, &name)
+}
+
+#[tauri::command(async)]
+pub fn rename_album(library_path: String, album_id: i64, name: String) -> Result<(), String> {
+    albums::rename(&db::open(&PathBuf::from(library_path))?, album_id, &name)
+}
+
+#[tauri::command(async)]
+pub fn delete_album(library_path: String, album_id: i64) -> Result<(), String> {
+    albums::delete(&mut db::open(&PathBuf::from(library_path))?, album_id)
+}
+
+#[tauri::command(async)]
+pub fn add_assets_to_album(library_path: String, album_id: i64, asset_ids: Vec<i64>) -> Result<u64, String> {
+    albums::add_assets(&mut db::open(&PathBuf::from(library_path))?, album_id, &asset_ids)
+}
+
+#[tauri::command(async)]
+pub fn remove_assets_from_album(
+    library_path: String,
+    album_id: i64,
+    asset_ids: Vec<i64>,
+) -> Result<u64, String> {
+    albums::remove_assets(&mut db::open(&PathBuf::from(library_path))?, album_id, &asset_ids)
+}
+
+// ---------------------------------------------------------------------------
+// Asset edits
+// ---------------------------------------------------------------------------
+
+#[tauri::command(async)]
+pub fn delete_assets(library_path: String, asset_ids: Vec<i64>) -> Result<(), String> {
+    assets::soft_delete(&mut db::open(&PathBuf::from(library_path))?, &asset_ids)
+}
+
+#[tauri::command(async)]
+pub fn restore_assets(library_path: String, asset_ids: Vec<i64>) -> Result<(), String> {
+    assets::restore(&mut db::open(&PathBuf::from(library_path))?, &asset_ids)
+}
+
+#[tauri::command]
+pub async fn purge_deleted_assets(app: tauri::AppHandle, library_path: String, purge_all: bool) -> Result<u64, String> {
+    blocking(move || {
+        let retention_days = config::settings(&app)?.deleted_retention_days;
+        let root = PathBuf::from(library_path);
+        assets::purge_deleted(&mut db::open(&root)?, &root, purge_all, retention_days)
+    })
+    .await
+}
+
+#[tauri::command(async)]
+pub fn set_favorite(library_path: String, asset_ids: Vec<i64>, favorite: bool) -> Result<(), String> {
+    assets::set_flag(&mut db::open(&PathBuf::from(library_path))?, &asset_ids, Flag::Favorite, favorite)
+}
+
+#[tauri::command(async)]
+pub fn set_hidden(library_path: String, asset_ids: Vec<i64>, hidden: bool) -> Result<(), String> {
+    assets::set_flag(&mut db::open(&PathBuf::from(library_path))?, &asset_ids, Flag::Hidden, hidden)
+}
+
+#[tauri::command]
+pub async fn rotate_assets(library_path: String, asset_ids: Vec<i64>, quarters: i64) -> Result<(), String> {
+    blocking(move || {
+        let root = PathBuf::from(library_path);
+        thumbnails::rotate(&mut db::open(&root)?, &root, &asset_ids, quarters)
+    })
+    .await
+}
+
+#[tauri::command(async)]
+pub fn update_asset_info(
+    library_path: String,
+    asset_id: i64,
+    title: Option<String>,
+    caption: Option<String>,
+) -> Result<(), String> {
+    assets::update_info(&db::open(&PathBuf::from(library_path))?, asset_id, title, caption)
+}
+
+#[tauri::command(async)]
+pub fn set_asset_keywords(library_path: String, asset_id: i64, keywords: Vec<String>) -> Result<(), String> {
+    assets::update_keywords(&mut db::open(&PathBuf::from(library_path))?, &[asset_id], &keywords, true)
+}
+
+#[tauri::command(async)]
+pub fn add_keywords(library_path: String, asset_ids: Vec<i64>, keywords: Vec<String>) -> Result<(), String> {
+    assets::update_keywords(&mut db::open(&PathBuf::from(library_path))?, &asset_ids, &keywords, false)
+}
+
+#[tauri::command(async)]
+pub fn list_keywords(library_path: String) -> Result<Vec<String>, String> {
+    assets::list_keywords(&db::open(&PathBuf::from(library_path))?)
+}
+
+#[tauri::command(async)]
+pub fn adjust_dates(library_path: String, asset_ids: Vec<i64>, adjustment: DateAdjustment) -> Result<(), String> {
+    assets::adjust_dates(&mut db::open(&PathBuf::from(library_path))?, &asset_ids, &adjustment)
+}
+
+// ---------------------------------------------------------------------------
+// Import
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn scan_import_sources(
+    app: tauri::AppHandle,
+    library_path: String,
+    sources: Vec<String>,
+) -> Result<ImportScanResult, String> {
+    blocking(move || {
+        let conn = db::open(&PathBuf::from(library_path))?;
+        import::scan_sources(&conn, &sources, |files_scanned| {
+            let _ = app.emit("scan_progress", ScanProgress { files_scanned });
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn import_clipboard_image(library_path: String, bytes: Vec<u8>) -> Result<i64, String> {
+    blocking(move || {
+        let root = PathBuf::from(library_path);
+        import::import_image_bytes(&mut db::open(&root)?, &root, &bytes)
+    })
+    .await
+}
+
+#[tauri::command(async)]
+pub fn import_selected_assets(
+    app: tauri::AppHandle,
+    state: State<'_, ImportState>,
+    library_path: String,
+    assets: Vec<ImportCandidate>,
+    options: Option<ImportOptions>,
+) -> Result<u64, String> {
+    let copy_files = config::settings(&app)?.copy_files_on_import;
+    let options = options.unwrap_or_default();
+    let import_id = state.counter.fetch_add(1, Ordering::SeqCst) + 1;
+    state.jobs.lock().map_err(|_| "Lock jobs".to_string())?.insert(
+        import_id,
+        ImportJobState {
+            status: "running".into(),
+            files_scanned: assets.len() as u64,
+            files_imported: 0,
+            duplicates_skipped: 0,
+            errors: Vec::new(),
+        },
+    );
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<ImportState>();
+        let root = PathBuf::from(library_path);
+        let result = import::run_job(&state, import_id, &root, assets, &options, copy_files, |job| {
+            let _ = app.emit(
+                "import_progress",
+                ImportProgress {
+                    import_id,
+                    files_scanned: job.files_scanned,
+                    files_imported: job.files_imported,
+                    duplicates_skipped: job.duplicates_skipped,
+                    errors: job.errors.len() as u64,
+                },
+            );
+        });
+        if let Err(error) = result {
+            let mut jobs = state.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(job) = jobs.get_mut(&import_id) {
+                job.status = "failed".into();
+                job.errors.push(error);
+            }
+        }
+    });
+    Ok(import_id)
+}
+
+#[tauri::command(async)]
+pub fn get_import_status(state: State<'_, ImportState>, import_id: u64) -> Result<ImportStatus, String> {
+    let jobs = state.jobs.lock().map_err(|_| "Lock jobs".to_string())?;
+    let job = jobs.get(&import_id).ok_or_else(|| "Import not found".to_string())?;
+    Ok(ImportStatus {
+        import_id,
+        status: job.status.clone(),
+        files_scanned: job.files_scanned,
+        files_imported: job.files_imported,
+        duplicates_skipped: job.duplicates_skipped,
+        errors: job.errors.clone(),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Thumbnails and export
+// ---------------------------------------------------------------------------
+
+#[tauri::command(async)]
+pub fn pending_thumbnails(library_path: String, limit: i64) -> Result<Vec<ThumbnailRequest>, String> {
+    let root = PathBuf::from(library_path);
+    thumbnails::pending_requests(&db::open(&root)?, &root, limit.clamp(1, 200))
+}
+
+#[tauri::command]
+pub async fn save_generated_thumbnail(
+    library_path: String,
+    asset_id: i64,
+    bytes: Vec<u8>,
+    width: Option<i64>,
+    height: Option<i64>,
+    duration: Option<f64>,
+) -> Result<(), String> {
+    blocking(move || {
+        let root = PathBuf::from(library_path);
+        thumbnails::save_generated(&mut db::open(&root)?, &root, asset_id, &bytes, width, height, duration)
+    })
+    .await
+}
+
+#[tauri::command(async)]
+pub fn report_thumbnail_failure(library_path: String, asset_id: i64) -> Result<(), String> {
+    thumbnails::mark_failed(&db::open(&PathBuf::from(library_path))?, asset_id)
+}
+
+#[tauri::command]
+pub async fn rebuild_thumbnails(app: tauri::AppHandle, library_path: String) -> Result<TaskReport, String> {
+    blocking(move || {
+        let root = PathBuf::from(library_path);
+        thumbnails::rebuild_all(&mut db::open(&root)?, &root, |done, total| {
+            emit_task_progress(&app, "rebuild_thumbnails", done, total);
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn export_assets(
+    app: tauri::AppHandle,
+    library_path: String,
+    asset_ids: Vec<i64>,
+    options: ExportOptions,
+) -> Result<TaskReport, String> {
+    blocking(move || {
+        let root = PathBuf::from(library_path);
+        export::export_assets(&db::open(&root)?, &root, &asset_ids, &options, |done, total| {
+            emit_task_progress(&app, "export", done, total);
+        })
+    })
+    .await
+}

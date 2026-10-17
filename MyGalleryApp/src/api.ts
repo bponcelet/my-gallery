@@ -1,0 +1,299 @@
+// Typed wrappers around the Rust commands (src-tauri/src/commands.rs).
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+
+export type MediaType = "image" | "video";
+
+export type AssetScope =
+  | { kind: "library" }
+  | { kind: "album"; album_id: number }
+  | { kind: "favorites" }
+  | { kind: "videos" }
+  | { kind: "raw" }
+  | { kind: "hidden" }
+  | { kind: "deleted" }
+  | { kind: "import"; import_id: number };
+
+export type MediaFilter = "all" | "favorites" | "photos" | "videos";
+
+export type AssetQuery = {
+  scope: AssetScope;
+  filter?: MediaFilter;
+  search?: string | null;
+  newest_first?: boolean;
+};
+
+export type Granularity = "year" | "month" | "day";
+
+export type AssetTile = {
+  id: number;
+  file_name: string;
+  media_type: MediaType;
+  thumb_path: string | null;
+  thumb_version: number;
+  favorite: boolean;
+  duration: number | null;
+};
+
+export type AssetSummary = {
+  id: number;
+  media_type: MediaType;
+  format: string | null;
+  original_path: string;
+  display_path: string;
+  file_name: string;
+  file_size: number | null;
+  imported_at: string | null;
+  thumb_path: string | null;
+  thumb_version: number;
+  width: number | null;
+  height: number | null;
+  duration: number | null;
+  captured_at: string | null;
+  camera_make: string | null;
+  camera_model: string | null;
+  lens_model: string | null;
+  f_number: number | null;
+  exposure_time: number | null;
+  iso: number | null;
+  focal_length: number | null;
+  deleted_at: string | null;
+  favorite: boolean;
+  hidden: boolean;
+  rotation: number;
+  title: string | null;
+  caption: string | null;
+  keywords: string[];
+  is_referenced: boolean;
+};
+
+export type AssetNeighbors = {
+  index: number | null;
+  previous: number | null;
+  next: number | null;
+};
+
+export type TimelineGroup = {
+  key: string;
+  count: number;
+  start_index: number;
+  cover_path: string | null;
+  cover_version: number;
+};
+
+export type AlbumSummary = {
+  id: number;
+  name: string;
+  asset_count: number;
+  created_at: string | null;
+};
+
+export type ImportSummary = {
+  id: number;
+  started_at: string | null;
+  asset_count: number;
+  cover_path: string | null;
+};
+
+export type LibraryInit = {
+  path: string;
+  asset_count: number;
+};
+
+export type Settings = {
+  copy_files_on_import: boolean;
+  deleted_retention_days: number;
+  newest_first: boolean;
+  square_thumbnails: boolean;
+  tile_size: number;
+  autoplay_videos: boolean;
+};
+
+export type ScannedAsset = {
+  source_path: string;
+  file_name: string;
+  media_type: MediaType;
+  sha256: string;
+  size_bytes: number;
+  modified: string | null;
+  preview_path: string;
+};
+
+export type ScanTotals = {
+  files_scanned: number;
+  already_imported: number;
+  new_assets: number;
+};
+
+export type ImportScanResult = {
+  already_imported: ScannedAsset[];
+  new_assets: ScannedAsset[];
+  totals: ScanTotals;
+};
+
+export type ScanProgress = {
+  files_scanned: number;
+};
+
+export type ImportCandidate = {
+  source_path: string;
+  sha256: string;
+  media_type: MediaType;
+};
+
+export type ImportOptions = {
+  album_id: number | null;
+  albums_from_folders: boolean;
+};
+
+export type ImportStatus = {
+  import_id: number;
+  status: "running" | "success" | "failed";
+  files_scanned: number;
+  files_imported: number;
+  duplicates_skipped: number;
+  errors: string[];
+};
+
+export type ThumbnailRequest = {
+  id: number;
+  media_type: MediaType;
+  original_path: string;
+};
+
+export type DateAdjustment =
+  | { kind: "set"; value: string }
+  | { kind: "shift"; seconds: number };
+
+export type ExportOptions = {
+  destination: string;
+  kind: "original" | "current";
+  format: "jpeg" | "png";
+  max_edge: number | null;
+  quality: number;
+  naming: { kind: "original" } | { kind: "title" } | { kind: "sequential"; prefix: string };
+  subfolders: "none" | "by_month";
+};
+
+export type TaskProgress = {
+  task: string;
+  done: number;
+  total: number;
+};
+
+export type TaskReport = {
+  succeeded: number;
+  failed: string[];
+};
+
+/** Stable string identity of a query, for caching and watchers. */
+export function queryKey(query: AssetQuery): string {
+  const { scope } = query;
+  const scopePart =
+    scope.kind === "album"
+      ? `album:${scope.album_id}`
+      : scope.kind === "import"
+        ? `import:${scope.import_id}`
+        : scope.kind;
+  return [scopePart, query.filter ?? "all", query.search ?? "", query.newest_first ? "desc" : "asc"].join("|");
+}
+
+/** Asset-protocol URL for a library file; `version` busts the webview cache. */
+export function fileSrc(path: string, version = 0): string {
+  const url = convertFileSrc(path);
+  return version ? `${url}?v=${version}` : url;
+}
+
+export const api = {
+  initLibrary: () => invoke<LibraryInit>("init_library"),
+  setLibraryPath: (newPath: string) =>
+    invoke<LibraryInit>("set_library_path", { newPath }),
+  mergeLibrary: (libraryPath: string, sourcePath: string) =>
+    invoke<number>("merge_library", { libraryPath, sourcePath }),
+  getSettings: () => invoke<Settings>("get_settings"),
+  updateSettings: (settings: Settings) => invoke<Settings>("update_settings", { settings }),
+
+  countAssets: (libraryPath: string, query: AssetQuery) =>
+    invoke<number>("count_assets", { libraryPath, query }),
+  listAssets: (libraryPath: string, query: AssetQuery, offset: number, limit: number) =>
+    invoke<AssetTile[]>("list_assets", { libraryPath, query, offset, limit }),
+  listAssetIds: (libraryPath: string, query: AssetQuery, offset: number, limit: number) =>
+    invoke<number[]>("list_asset_ids", { libraryPath, query, offset, limit }),
+  getAsset: (libraryPath: string, assetId: number) =>
+    invoke<AssetSummary | null>("get_asset", { libraryPath, assetId }),
+  getAssetNeighbors: (libraryPath: string, query: AssetQuery, assetId: number) =>
+    invoke<AssetNeighbors>("get_asset_neighbors", { libraryPath, query, assetId }),
+  getTimeline: (libraryPath: string, query: AssetQuery, granularity: Granularity, withCovers: boolean) =>
+    invoke<TimelineGroup[]>("get_timeline", { libraryPath, query, granularity, withCovers }),
+  listImports: (libraryPath: string) =>
+    invoke<ImportSummary[]>("list_imports", { libraryPath }),
+
+  listAlbums: (libraryPath: string) =>
+    invoke<AlbumSummary[]>("list_albums", { libraryPath }),
+  createAlbum: (libraryPath: string, name: string) =>
+    invoke<AlbumSummary>("create_album", { libraryPath, name }),
+  renameAlbum: (libraryPath: string, albumId: number, name: string) =>
+    invoke<void>("rename_album", { libraryPath, albumId, name }),
+  deleteAlbum: (libraryPath: string, albumId: number) =>
+    invoke<void>("delete_album", { libraryPath, albumId }),
+  addAssetsToAlbum: (libraryPath: string, albumId: number, assetIds: number[]) =>
+    invoke<number>("add_assets_to_album", { libraryPath, albumId, assetIds }),
+  removeAssetsFromAlbum: (libraryPath: string, albumId: number, assetIds: number[]) =>
+    invoke<number>("remove_assets_from_album", { libraryPath, albumId, assetIds }),
+
+  deleteAssets: (libraryPath: string, assetIds: number[]) =>
+    invoke<void>("delete_assets", { libraryPath, assetIds }),
+  restoreAssets: (libraryPath: string, assetIds: number[]) =>
+    invoke<void>("restore_assets", { libraryPath, assetIds }),
+  purgeDeletedAssets: (libraryPath: string, purgeAll: boolean) =>
+    invoke<number>("purge_deleted_assets", { libraryPath, purgeAll }),
+  setFavorite: (libraryPath: string, assetIds: number[], favorite: boolean) =>
+    invoke<void>("set_favorite", { libraryPath, assetIds, favorite }),
+  setHidden: (libraryPath: string, assetIds: number[], hidden: boolean) =>
+    invoke<void>("set_hidden", { libraryPath, assetIds, hidden }),
+  rotateAssets: (libraryPath: string, assetIds: number[], quarters: number) =>
+    invoke<void>("rotate_assets", { libraryPath, assetIds, quarters }),
+  updateAssetInfo: (libraryPath: string, assetId: number, title: string | null, caption: string | null) =>
+    invoke<void>("update_asset_info", { libraryPath, assetId, title, caption }),
+  setAssetKeywords: (libraryPath: string, assetId: number, keywords: string[]) =>
+    invoke<void>("set_asset_keywords", { libraryPath, assetId, keywords }),
+  addKeywords: (libraryPath: string, assetIds: number[], keywords: string[]) =>
+    invoke<void>("add_keywords", { libraryPath, assetIds, keywords }),
+  listKeywords: (libraryPath: string) =>
+    invoke<string[]>("list_keywords", { libraryPath }),
+  adjustDates: (libraryPath: string, assetIds: number[], adjustment: DateAdjustment) =>
+    invoke<void>("adjust_dates", { libraryPath, assetIds, adjustment }),
+
+  scanImportSources: (libraryPath: string, sources: string[]) =>
+    invoke<ImportScanResult>("scan_import_sources", { libraryPath, sources }),
+  importSelectedAssets: (libraryPath: string, assets: ImportCandidate[], options: ImportOptions) =>
+    invoke<number>("import_selected_assets", { libraryPath, assets, options }),
+  getImportStatus: (importId: number) =>
+    invoke<ImportStatus>("get_import_status", { importId }),
+  importClipboardImage: (libraryPath: string, bytes: Uint8Array) =>
+    invoke<number>("import_clipboard_image", { libraryPath, bytes: Array.from(bytes) }),
+
+  pendingThumbnails: (libraryPath: string, limit: number) =>
+    invoke<ThumbnailRequest[]>("pending_thumbnails", { libraryPath, limit }),
+  saveGeneratedThumbnail: (
+    libraryPath: string,
+    assetId: number,
+    bytes: Uint8Array,
+    width: number | null,
+    height: number | null,
+    duration: number | null
+  ) =>
+    invoke<void>("save_generated_thumbnail", {
+      libraryPath,
+      assetId,
+      bytes: Array.from(bytes),
+      width,
+      height,
+      duration,
+    }),
+  reportThumbnailFailure: (libraryPath: string, assetId: number) =>
+    invoke<void>("report_thumbnail_failure", { libraryPath, assetId }),
+  rebuildThumbnails: (libraryPath: string) =>
+    invoke<TaskReport>("rebuild_thumbnails", { libraryPath }),
+  exportAssets: (libraryPath: string, assetIds: number[], options: ExportOptions) =>
+    invoke<TaskReport>("export_assets", { libraryPath, assetIds, options }),
+};

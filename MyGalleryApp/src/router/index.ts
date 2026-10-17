@@ -1,0 +1,29 @@
+import { createRouter, createWebHashHistory } from "vue-router";
+import DetailView from "../views/DetailView.vue";
+import EmptyView from "../views/EmptyView.vue";
+import ImportsView from "../views/ImportsView.vue";
+import ImportView from "../views/ImportView.vue";
+import PhotosView from "../views/PhotosView.vue";
+import SettingsView from "../views/SettingsView.vue";
+
+const router = createRouter({
+  history: createWebHashHistory(),
+  routes: [
+    { path: "/", redirect: "/library" },
+    { path: "/empty", name: "empty", component: EmptyView },
+    { path: "/library", name: "library", component: PhotosView, meta: { scope: "library", title: "Library" } },
+    { path: "/favorites", name: "favorites", component: PhotosView, meta: { scope: "favorites", title: "Favorites" } },
+    { path: "/videos", name: "videos", component: PhotosView, meta: { scope: "videos", title: "Videos" } },
+    { path: "/raw", name: "raw", component: PhotosView, meta: { scope: "raw", title: "RAW" } },
+    { path: "/hidden", name: "hidden", component: PhotosView, meta: { scope: "hidden", title: "Hidden" } },
+    { path: "/deleted", name: "deleted", component: PhotosView, meta: { scope: "deleted", title: "Recently Deleted" } },
+    { path: "/album/:id", name: "album", component: PhotosView, meta: { scope: "album" } },
+    { path: "/imports", name: "imports", component: ImportsView },
+    { path: "/imports/:id", name: "import-session", component: PhotosView, meta: { scope: "import" } },
+    { path: "/detail/:id", name: "detail", component: DetailView },
+    { path: "/import", name: "import", component: ImportView },
+    { path: "/settings", name: "settings", component: SettingsView },
+  ],
+});
+
+export default router;

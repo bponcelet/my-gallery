@@ -1,0 +1,296 @@
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import { api, type AssetSummary } from "../api";
+import { openAdjustDate, setFavorite } from "../composables/useActions";
+import { formatDate, formatDuration, formatFileSize } from "../format";
+import { libraryPath, notifyLibraryChanged, requireLibraryPath } from "../stores/library";
+
+const props = defineProps<{ asset: AssetSummary }>();
+
+const title = ref("");
+const caption = ref("");
+const keywordInput = ref("");
+const knownKeywords = ref<string[]>([]);
+
+watch(
+  () => props.asset,
+  (asset) => {
+    title.value = asset.title ?? "";
+    caption.value = asset.caption ?? "";
+  },
+  { immediate: true }
+);
+
+async function loadKnownKeywords() {
+  if (libraryPath.value) {
+    knownKeywords.value = await api.listKeywords(libraryPath.value);
+  }
+}
+loadKnownKeywords();
+
+async function saveInfo() {
+  const nextTitle = title.value.trim() || null;
+  const nextCaption = caption.value.trim() || null;
+  if (nextTitle === props.asset.title && nextCaption === props.asset.caption) return;
+  await api.updateAssetInfo(requireLibraryPath(), props.asset.id, nextTitle, nextCaption);
+  await notifyLibraryChanged();
+}
+
+async function saveKeywords(keywords: string[]) {
+  await api.setAssetKeywords(requireLibraryPath(), props.asset.id, keywords);
+  await notifyLibraryChanged();
+  await loadKnownKeywords();
+}
+
+function addKeyword() {
+  const names = keywordInput.value
+    .split(",")
+    .map((name) => name.trim())
+    .filter(Boolean);
+  keywordInput.value = "";
+  const existing = props.asset.keywords.map((k) => k.toLowerCase());
+  const added = names.filter((name) => !existing.includes(name.toLowerCase()));
+  if (added.length > 0) {
+    saveKeywords([...props.asset.keywords, ...added]);
+  }
+}
+
+function onKeywordKey(event: KeyboardEvent) {
+  if (event.key === "Enter" || event.key === ",") {
+    event.preventDefault();
+    addKeyword();
+  }
+}
+
+function removeKeyword(name: string) {
+  saveKeywords(props.asset.keywords.filter((keyword) => keyword !== name));
+}
+
+const isRotatedSideways = computed(() => props.asset.rotation % 2 === 1);
+const dimensions = computed(() => {
+  const { width, height } = props.asset;
+  if (!width || !height) return "Unknown";
+  return isRotatedSideways.value ? `${height} × ${width}` : `${width} × ${height}`;
+});
+const exposure = computed(() => {
+  const value = props.asset.exposure_time;
+  if (!value) return null;
+  return value >= 1 ? `${value.toFixed(1)} s` : `1/${Math.round(1 / value)} s`;
+});
+const camera = computed(() =>
+  [props.asset.camera_make, props.asset.camera_model].filter(Boolean).join(" ") || null
+);
+const exposureLine = computed(() =>
+  [
+    props.asset.f_number ? `f/${props.asset.f_number.toFixed(1)}` : null,
+    exposure.value,
+    props.asset.iso ? `ISO ${props.asset.iso}` : null,
+    props.asset.focal_length ? `${props.asset.focal_length.toFixed(0)} mm` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ")
+);
+</script>
+
+<template>
+  <aside class="info-panel">
+    <div class="info-header">
+      <h3>Info</h3>
+      <button
+        class="favorite-toggle"
+        :class="{ active: asset.favorite }"
+        :title="asset.favorite ? 'Remove from Favorites' : 'Add to Favorites'"
+        @click="setFavorite([asset.id], !asset.favorite)"
+      >
+        ♥
+      </button>
+    </div>
+
+    <input
+      v-model="title"
+      class="info-input info-title"
+      placeholder="Add a Title"
+      @blur="saveInfo"
+      @keydown.enter="($event.target as HTMLInputElement).blur()"
+    />
+    <textarea v-model="caption" class="info-input" rows="2" placeholder="Add a Caption" @blur="saveInfo"></textarea>
+
+    <div class="info-group">
+      <div class="info-label">Date</div>
+      <div class="info-row">
+        <span>{{ asset.captured_at ? formatDate(asset.captured_at) : "Unknown" }}</span>
+        <button class="link" @click="openAdjustDate([asset.id])">Adjust…</button>
+      </div>
+    </div>
+
+    <div class="info-group">
+      <div class="info-label">Keywords</div>
+      <div class="keywords">
+        <span v-for="keyword in asset.keywords" :key="keyword" class="keyword">
+          {{ keyword }}
+          <button :title="`Remove ${keyword}`" @click="removeKeyword(keyword)">×</button>
+        </span>
+        <input
+          v-model="keywordInput"
+          class="keyword-input"
+          list="known-keywords"
+          placeholder="Add Keyword"
+          @keydown="onKeywordKey"
+          @blur="keywordInput && addKeyword()"
+        />
+        <datalist id="known-keywords">
+          <option v-for="keyword in knownKeywords" :key="keyword" :value="keyword" />
+        </datalist>
+      </div>
+    </div>
+
+    <div v-if="camera || exposureLine" class="info-group">
+      <div class="info-label">Camera</div>
+      <div v-if="camera" class="info-strong">{{ camera }}</div>
+      <div v-if="asset.lens_model" class="info-muted">{{ asset.lens_model }}</div>
+      <div v-if="exposureLine" class="info-muted">{{ exposureLine }}</div>
+    </div>
+
+    <div class="info-group">
+      <div class="info-label">File</div>
+      <div class="info-strong info-break">{{ asset.file_name }}</div>
+      <div class="info-muted">
+        {{ (asset.format ?? "").toUpperCase() }} · {{ dimensions }} · {{ formatFileSize(asset.file_size) }}
+        <template v-if="asset.duration"> · {{ formatDuration(asset.duration) }}</template>
+      </div>
+      <div class="info-muted">Imported {{ formatDate(asset.imported_at) }}</div>
+      <div v-if="asset.is_referenced" class="info-muted">Referenced in place (not copied into the library)</div>
+      <div class="info-muted info-break">{{ asset.original_path }}</div>
+    </div>
+  </aside>
+</template>
+
+<style scoped>
+.info-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  overflow-y: auto;
+  border-left: 1px solid #e5e7eb;
+  background: #ffffff;
+}
+
+.info-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.info-header h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.favorite-toggle {
+  font-size: 20px;
+  color: #cbd5e1;
+}
+
+.favorite-toggle.active {
+  color: #e11d48;
+}
+
+.info-input {
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 13px;
+  background: #f8fafc;
+  resize: vertical;
+}
+
+.info-input:hover,
+.info-input:focus {
+  border-color: #c7d2fe;
+  background: #ffffff;
+}
+
+.info-title {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.info-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.info-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-weight: 700;
+  color: #6b7280;
+}
+
+.info-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+}
+
+.info-strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.info-muted {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.info-break {
+  overflow-wrap: anywhere;
+}
+
+.link {
+  color: #4338ca;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.keywords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.keyword {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px 3px 9px;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #3730a3;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.keyword button {
+  color: #6366f1;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 3px;
+}
+
+.keyword-input {
+  flex: 1;
+  min-width: 100px;
+  border: 1px dashed #c7d2fe;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font: inherit;
+  font-size: 12px;
+}
+</style>
