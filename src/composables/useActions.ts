@@ -23,11 +23,14 @@ type PromptState = {
   title: string;
   value: string;
   confirmLabel: string;
+  inputType: "text" | "date";
+  /** Confirming an empty field gives "" (to clear a value) instead of null. */
+  allowEmpty: boolean;
   resolve: ((value: string | null) => void) | null;
 };
 
 export const dialogs = reactive({
-  prompt: { open: false, title: "", value: "", confirmLabel: "OK", resolve: null } as PromptState,
+  prompt: { open: false, title: "", value: "", confirmLabel: "OK", inputType: "text", allowEmpty: false, resolve: null } as PromptState,
   albumPicker: { open: false, ids: [] as number[] },
   exportAssets: { open: false, ids: [] as number[], original: false },
   adjustDate: { open: false, ids: [] as number[] },
@@ -53,17 +56,33 @@ export function showNotice(text: string) {
 }
 
 /** In-app replacement for `window.prompt`, which some webviews do not implement. */
-export function promptText(title: string, initial = "", confirmLabel = "OK"): Promise<string | null> {
+export function promptText(
+  title: string,
+  initial = "",
+  confirmLabel = "OK",
+  options: { inputType?: "text" | "date"; allowEmpty?: boolean } = {}
+): Promise<string | null> {
   dialogs.prompt.resolve?.(null);
   return new Promise((resolve) => {
-    Object.assign(dialogs.prompt, { open: true, title, value: initial, confirmLabel, resolve });
+    Object.assign(dialogs.prompt, {
+      open: true,
+      title,
+      value: initial,
+      confirmLabel,
+      inputType: options.inputType ?? "text",
+      allowEmpty: options.allowEmpty ?? false,
+      resolve,
+    });
   });
 }
 
+/** `null` cancels; empty text gives "" when the prompt allows it. */
 export function closePrompt(value: string | null) {
-  const resolve = dialogs.prompt.resolve;
+  const { resolve, allowEmpty } = dialogs.prompt;
   Object.assign(dialogs.prompt, { open: false, resolve: null });
-  resolve?.(value?.trim() ? value.trim() : null);
+  if (value === null) return resolve?.(null);
+  const text = value.trim();
+  resolve?.(text || allowEmpty ? text : null);
 }
 
 // --- Albums -----------------------------------------------------------------

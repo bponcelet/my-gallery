@@ -19,7 +19,7 @@ Status: draft, 2026-10-18. Covers the "intelligence" features that build on each
 | A | i18n + Language setting; GPS extraction and offline place names; model manager (download, checksum, license display); background analysis queue — **done** | — |
 | B | ONNX Runtime; content search (multilingual CLIP) — **done** (scene tags moved to D) | A |
 | C | Faces and People — **done** (review suggestions, birthdays and contacts later) | A |
-| D | Events — **done** (merge/split and trips later) | A (time, places), B (scene tags), C (people) |
+| D | Events — **done** (incl. edits, trips, birthdays) | A (time, places), B (scene tags), C (people) |
 | E | Sharing (WhatsApp, drive export, groups, automation setting) | C, D |
 
 ## 3. Step A — foundations
@@ -78,7 +78,10 @@ Status: draft, 2026-10-18. Covers the "intelligence" features that build on each
 - **Stability:** a rebuilt event takes over the old event it overlaps by at least half, keeping its id and user title.
 - **Schema v10:** `events (title, kind, place_id, start_at, end_at, cover_asset_id, asset_count)`, `event_assets`, `meta` (derived-data state).
 - **UI:** Events in the sidebar: cards by year with cover, title, dates, count and people; an event page shows its photos with Rename and Automatic Title.
-- **Later:** merge/split events and remove photos from an event, multi-day trips ("Weekend in Annecy"), birthdays for "Emma's birthday" titles.
+- **Edits** (schema v11): merge with the previous/next event, split at a selected photo, remove photos from an event. An edited event becomes `manual`: rebuilds keep its photos (minus deleted or hidden ones) and only segment the other photos; removed photos are recorded in `event_exclusions` and stay out of automatic events.
+- **Trips** (`events::trips`, rebuilt with events; needs GPS): home is the place with photos on the most days; events at least 100 km from home, consecutive with breaks under 36 h, form a trip when there are at least 2 of them over at least 2 days (events without GPS can sit inside a trip but not start or end one). Named after the main place (≥ 50 % of located photos) or else the country. Titles by the UI: "Weekend in Annecy" (at most 3 days including a Saturday or Sunday) or "Trip to Indonesia" ("Week-end à Annecy", "Voyage : Indonésie"). Trips keep their id and user title across rebuilds. Shown above the events, with trip pages.
+- **Birthdays:** people have an optional birthday (`YYYY-MM-DD` or `--MM-DD`), set on their page. An event whose days include the birthday of a named person appearing in it is titled "Emma’s Birthday" / "Anniversaire d’Emma" (unless the user titled it).
+- **Later:** ages ("Emma’s 7th birthday"), choosing home manually.
 
 ## 7. Step E — sharing
 

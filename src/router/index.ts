@@ -23,6 +23,7 @@ const router = createRouter({
     { path: "/imports", name: "imports", component: ImportsView },
     { path: "/events", name: "events", component: EventsView },
     { path: "/events/:id", name: "event", component: PhotosView, meta: { scope: "event" } },
+    { path: "/trips/:id", name: "trip", component: PhotosView, meta: { scope: "trip" } },
     { path: "/people", name: "people", component: PeopleView },
     { path: "/people/:id", name: "person", component: PhotosView, meta: { scope: "person" } },
     { path: "/imports/:id", name: "import-session", component: PhotosView, meta: { scope: "import" } },

@@ -400,13 +400,15 @@ pub struct PersonSummary {
     pub asset_count: i64,
     pub crop_path: Option<String>,
     pub hidden: bool,
+    /// `YYYY-MM-DD`, or `--MM-DD` when the year is unknown.
+    pub birthday: Option<String>,
 }
 
 /// People with visible faces: named ones first, then by number of photos.
 pub fn list_people(conn: &Connection, root: &Path) -> Result<Vec<PersonSummary>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT p.id, p.name, COUNT(f.id), COUNT(DISTINCT f.asset_id), k.crop_key, p.hidden
+            "SELECT p.id, p.name, COUNT(f.id), COUNT(DISTINCT f.asset_id), k.crop_key, p.hidden, p.birthday
              FROM people p
              JOIN faces f ON f.person_id = p.id
              JOIN assets a ON a.id = f.asset_id AND a.deleted_at IS NULL AND a.hidden = 0
@@ -426,6 +428,7 @@ pub fn list_people(conn: &Connection, root: &Path) -> Result<Vec<PersonSummary>,
                     .get::<_, Option<String>>(4)?
                     .map(|key| storage::path_string(&storage::resolve(root, &key))),
                 hidden: row.get(5)?,
+                birthday: row.get(6)?,
             })
         })
         .map_err(|e| format!("List people: {e}"))?;
@@ -467,6 +470,24 @@ pub fn merge_people(conn: &mut Connection, sources: &[i64], target: i64) -> Resu
     }
     tidy_people(&tx)?;
     tx.commit().map_err(|e| format!("Commit merge: {e}"))
+}
+
+/// Sets a birthday (`YYYY-MM-DD` or `--MM-DD`), or clears it.
+pub fn set_birthday(conn: &Connection, person_id: i64, birthday: Option<&str>) -> Result<(), String> {
+    let birthday = birthday.map(str::trim).filter(|b| !b.is_empty());
+    if let Some(value) = birthday {
+        // 2000 is a leap year, so "--02-29" is accepted.
+        let valid = match value.strip_prefix("--") {
+            Some(month_day) => chrono::NaiveDate::parse_from_str(&format!("2000-{month_day}"), "%Y-%m-%d").is_ok(),
+            None => chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok(),
+        };
+        if !valid {
+            return Err(format!("Invalid birthday {value}"));
+        }
+    }
+    conn.execute("UPDATE people SET birthday = ?1 WHERE id = ?2", (birthday, person_id))
+        .map(|_| ())
+        .map_err(|e| format!("Set birthday: {e}"))
 }
 
 pub fn set_person_hidden(conn: &Connection, person_id: i64, hidden: bool) -> Result<(), String> {

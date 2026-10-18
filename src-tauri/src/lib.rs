@@ -110,6 +110,12 @@ pub fn run() {
             commands::delete_face_data,
             commands::list_events,
             commands::rename_event,
+            commands::merge_events,
+            commands::split_event,
+            commands::remove_from_event,
+            commands::list_trips,
+            commands::rename_trip,
+            commands::set_person_birthday,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

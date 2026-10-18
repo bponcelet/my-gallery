@@ -13,7 +13,8 @@ export type AssetScope =
   | { kind: "deleted" }
   | { kind: "import"; import_id: number }
   | { kind: "person"; person_id: number }
-  | { kind: "event"; event_id: number };
+  | { kind: "event"; event_id: number }
+  | { kind: "trip"; trip_id: number };
 
 export type MediaFilter = "all" | "favorites" | "photos" | "videos" | "offloaded" | "not_backed_up";
 
@@ -166,6 +167,8 @@ export type PersonSummary = {
   asset_count: number;
   crop_path: string | null;
   hidden: boolean;
+  /** `YYYY-MM-DD`, or `--MM-DD` when the year is unknown. */
+  birthday: string | null;
 };
 
 export type EventSummary = {
@@ -182,6 +185,24 @@ export type EventSummary = {
   cover_version: number;
   /** Named people in the event, most present first. */
   people: string[];
+  /** A person of the event whose birthday falls on its dates. */
+  birthday_of: string | null;
+  /** Edited by the user (kept as is by rebuilds). */
+  manual: boolean;
+};
+
+export type TripSummary = {
+  id: number;
+  /** User title; otherwise "Weekend in …" / "Trip to …". */
+  title: string | null;
+  place_name: string | null;
+  country_code: string | null;
+  start_at: string;
+  end_at: string;
+  asset_count: number;
+  event_count: number;
+  cover_path: string | null;
+  cover_version: number;
 };
 
 export type AssetFace = {
@@ -331,7 +352,9 @@ export function queryKey(query: AssetQuery): string {
           ? `person:${scope.person_id}`
           : scope.kind === "event"
             ? `event:${scope.event_id}`
-            : scope.kind;
+            : scope.kind === "trip"
+              ? `trip:${scope.trip_id}`
+              : scope.kind;
   return [scopePart, query.filter ?? "all", query.search ?? "", query.newest_first ? "desc" : "asc"].join("|");
 }
 
@@ -470,6 +493,16 @@ export const api = {
   /** `null` restores the automatic title. */
   renameEvent: (libraryPath: string, eventId: number, title: string | null) =>
     invoke<void>("rename_event", { libraryPath, eventId, title }),
+  mergeEvents: (libraryPath: string, eventIds: number[]) => invoke<number>("merge_events", { libraryPath, eventIds }),
+  splitEvent: (libraryPath: string, eventId: number, firstAssetId: number) =>
+    invoke<number>("split_event", { libraryPath, eventId, firstAssetId }),
+  removeFromEvent: (libraryPath: string, eventId: number, assetIds: number[]) =>
+    invoke<void>("remove_from_event", { libraryPath, eventId, assetIds }),
+  listTrips: (libraryPath: string) => invoke<TripSummary[]>("list_trips", { libraryPath }),
+  renameTrip: (libraryPath: string, tripId: number, title: string | null) =>
+    invoke<void>("rename_trip", { libraryPath, tripId, title }),
+  setPersonBirthday: (libraryPath: string, personId: number, birthday: string | null) =>
+    invoke<void>("set_person_birthday", { libraryPath, personId, birthday }),
   storageSummary: (libraryPath: string) =>
     invoke<StorageSummary>("storage_summary", { libraryPath }),
   setOffload: (libraryPath: string, assetIds: number[], offload: boolean) =>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from "vue";
 import { fileSrc, type EventSummary } from "../api";
-import { eventDates, eventPeople, eventTitle, events, refreshEvents } from "../stores/events";
+import { eventDates, eventPeople, eventTitle, events, refreshEvents, trips, tripTitle } from "../stores/events";
 import { libraryVersion } from "../stores/library";
 
 /** Events grouped by year, newest first. */
@@ -30,6 +30,21 @@ watch(libraryVersion, refreshEvents);
 
     <div class="events-scroll">
       <div v-if="events.length === 0" class="events-message">{{ $t("events.none") }}</div>
+      <section v-if="trips.length > 0" class="events-year">
+        <h3>{{ $t("events.trips") }}</h3>
+        <div class="events-grid">
+          <router-link v-for="trip in trips" :key="trip.id" :to="`/trips/${trip.id}`" class="event-card trip">
+            <img v-if="trip.cover_path" :src="fileSrc(trip.cover_path, trip.cover_version)" alt="" />
+            <div v-else class="event-cover-empty"></div>
+            <div class="event-text">
+              <div class="event-title">{{ tripTitle(trip) }}</div>
+              <div class="event-meta">
+                {{ eventDates(trip) }} · {{ $t("common.items", trip.asset_count) }}
+              </div>
+            </div>
+          </router-link>
+        </div>
+      </section>
       <section v-for="group in years" :key="group.year" class="events-year">
         <h3>{{ group.year }}</h3>
         <div class="events-grid">

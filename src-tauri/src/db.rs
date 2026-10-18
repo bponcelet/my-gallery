@@ -11,7 +11,7 @@ use std::{collections::HashSet, fs, path::Path, time::Duration};
 use crate::{fts, media, storage};
 
 pub const DB_FILE: &str = "library.sqlite";
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 const BACKUPS_DIR: &str = "backups";
 
 /// Opens (creating if needed) the database of a library and migrates it.
@@ -92,6 +92,7 @@ fn migrate(conn: &Connection, library_root: &Path) -> Result<(), String> {
             8 => migrate_v8_embeddings(&tx)?,
             9 => migrate_v9_people(&tx)?,
             10 => migrate_v10_events(&tx)?,
+            11 => migrate_v11_event_edits_trips_birthdays(&tx)?,
             _ => return Err(format!("Unknown schema version {next}")),
         }
         tx.execute_batch(&format!("PRAGMA user_version = {next}"))
@@ -482,6 +483,32 @@ fn migrate_v10_events(conn: &Connection) -> Result<(), String> {
         ",
     )
     .map_err(|e| format!("Add events tables: {e}"))
+}
+
+/// Edited (manual) events, photos removed from events, trips and birthdays.
+fn migrate_v11_event_edits_trips_birthdays(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "
+        ALTER TABLE events ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE IF NOT EXISTS event_exclusions (asset_id INTEGER PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS trips (
+          id INTEGER PRIMARY KEY,
+          title TEXT,
+          place_id INTEGER,
+          country_code TEXT,
+          start_at TEXT NOT NULL,
+          end_at TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS trip_events (
+          trip_id INTEGER NOT NULL,
+          event_id INTEGER NOT NULL,
+          PRIMARY KEY (trip_id, event_id)
+        );
+        ALTER TABLE people ADD COLUMN birthday TEXT;
+        ",
+    )
+    .map_err(|e| format!("Add event edits, trips and birthdays: {e}"))
 }
 
 /// Random-enough identifier (hex) without an extra dependency.

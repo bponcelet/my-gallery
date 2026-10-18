@@ -39,6 +39,18 @@ export async function namePerson(person: PersonSummary): Promise<boolean> {
   return true;
 }
 
+/** Asks for a birthday (a date; clearing the field removes it). */
+export async function editBirthday(person: PersonSummary) {
+  const initial = person.birthday?.startsWith("--") ? `2000${person.birthday.slice(1)}` : (person.birthday ?? "");
+  const value = await promptText(t("people.birthdayTitle", { name: person.name ?? "" }), initial, t("common.ok"), {
+    inputType: "date",
+    allowEmpty: true,
+  });
+  if (value === null) return;
+  await api.setPersonBirthday(requireLibraryPath(), person.id, value || null);
+  await changed();
+}
+
 export async function setPersonHidden(person: PersonSummary, hidden: boolean) {
   await api.setPersonHidden(requireLibraryPath(), person.id, hidden);
   await changed();

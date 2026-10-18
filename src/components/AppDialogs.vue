@@ -68,6 +68,7 @@ const shortcuts = computed<Array<[string, string]>>(() => [
       <input
         ref="promptInput"
         v-model="dialogs.prompt.value"
+        :type="dialogs.prompt.inputType"
         class="detail-select"
         @keydown.escape="closePrompt(null)"
       />

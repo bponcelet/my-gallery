@@ -5,11 +5,13 @@
 //! Events are rebuilt when the library changes. New segments take over the
 //! event they mostly overlap, so user titles survive rebuilds.
 
+pub mod trips;
+
 use chrono::{DateTime, Local, NaiveDateTime};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -260,7 +262,9 @@ fn build(group: &[usize], items: &[Item], embeddings: &HashMap<i64, Vec<f32>>, k
     }
 }
 
-/// Rebuilds the events if the library changed. Returns whether it did.
+/// Rebuilds the events (and trips) if the library changed. Returns whether
+/// it did. Events edited by the user (`manual`) keep their photos; the
+/// other photos, minus those removed from events, are segmented again.
 pub fn refresh(conn: &mut Connection, models_dir: &Path, settings: &Settings) -> Result<bool, String> {
     let with_kinds = semantic::ready(settings, models_dir);
     let current = signature(conn, with_kinds)?;
@@ -278,8 +282,27 @@ pub fn refresh(conn: &mut Connection, models_dir: &Path, settings: &Settings) ->
     } else {
         (HashMap::new(), Vec::new())
     };
-    let built: Vec<Built> = segment(&items).iter().map(|group| build(group, &items, &embeddings, &kinds)).collect();
-    store(conn, &built)?;
+    let manual = manual_members(conn)?;
+    let excluded: HashSet<i64> = query_ids(conn, "SELECT asset_id FROM event_exclusions")?;
+    let taken: HashSet<i64> = manual.values().flatten().copied().collect();
+
+    // Manual events: their photos still visible, in time order.
+    let index: HashMap<i64, usize> = items.iter().enumerate().map(|(i, item)| (item.asset_id, i)).collect();
+    let mut manual_built = Vec::new();
+    for (&event_id, members) in &manual {
+        let mut group: Vec<usize> = members.iter().filter_map(|id| index.get(id).copied()).collect();
+        group.sort_unstable();
+        manual_built.push((event_id, (!group.is_empty()).then(|| build(&group, &items, &embeddings, &kinds))));
+    }
+    // Automatic events from the remaining photos.
+    let free: Vec<Item> = items
+        .iter()
+        .filter(|item| !taken.contains(&item.asset_id) && !excluded.contains(&item.asset_id))
+        .cloned()
+        .collect();
+    let automatic: Vec<Built> = segment(&free).iter().map(|group| build(group, &free, &embeddings, &kinds)).collect();
+    store(conn, &automatic, &manual_built)?;
+    trips::rebuild(conn)?;
     conn.execute(
         "INSERT INTO meta (key, value) VALUES ('events_signature', ?1)
          ON CONFLICT (key) DO UPDATE SET value = excluded.value",
@@ -289,22 +312,83 @@ pub fn refresh(conn: &mut Connection, models_dir: &Path, settings: &Settings) ->
     Ok(true)
 }
 
-/// Writes events, reusing the id (and user title) of the old event each
-/// new one mostly overlaps.
-fn store(conn: &mut Connection, built: &[Built]) -> Result<(), String> {
+fn query_ids(conn: &Connection, sql: &str) -> Result<HashSet<i64>, String> {
+    let mut stmt = conn.prepare(sql).map_err(|e| format!("Read events: {e}"))?;
+    let rows = stmt.query_map([], |row| row.get(0)).map_err(|e| format!("Read events: {e}"))?;
+    rows.collect::<Result<_, _>>().map_err(|e| format!("Read events: {e}"))
+}
+
+/// Photos of each manual event.
+fn manual_members(conn: &Connection) -> Result<HashMap<i64, Vec<i64>>, String> {
+    let mut members: HashMap<i64, Vec<i64>> = HashMap::new();
+    for event_id in query_ids(conn, "SELECT id FROM events WHERE manual = 1")? {
+        members.insert(event_id, Vec::new());
+    }
+    let mut stmt = conn
+        .prepare("SELECT ea.event_id, ea.asset_id FROM event_assets ea JOIN events e ON e.id = ea.event_id WHERE e.manual = 1")
+        .map_err(|e| format!("Read events: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+        .map_err(|e| format!("Read events: {e}"))?;
+    for row in rows {
+        let (event_id, asset_id) = row.map_err(|e| format!("Read events: {e}"))?;
+        members.entry(event_id).or_default().push(asset_id);
+    }
+    Ok(members)
+}
+
+fn update_event(conn: &Connection, event_id: i64, event: &Built) -> Result<(), String> {
+    conn.execute(
+        "UPDATE events SET kind = ?1, place_id = ?2, start_at = ?3, end_at = ?4, cover_asset_id = ?5, asset_count = ?6
+         WHERE id = ?7",
+        (event.kind, event.place_id, &event.start_at, &event.end_at, event.cover, event.asset_ids.len(), event_id),
+    )
+    .map(|_| ())
+    .map_err(|e| format!("Update event: {e}"))
+}
+
+fn set_members(conn: &Connection, event_id: i64, asset_ids: &[i64]) -> Result<(), String> {
+    conn.execute("DELETE FROM event_assets WHERE event_id = ?1", [event_id])
+        .map_err(|e| format!("Store event: {e}"))?;
+    let mut insert = conn
+        .prepare_cached("INSERT OR IGNORE INTO event_assets (event_id, asset_id) VALUES (?1, ?2)")
+        .map_err(|e| format!("Store event: {e}"))?;
+    for id in asset_ids {
+        insert.execute((event_id, id)).map_err(|e| format!("Store event: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Writes events. Each automatic event reuses the id (and user title) of the
+/// old automatic event it mostly overlaps.
+fn store(conn: &mut Connection, automatic: &[Built], manual: &[(i64, Option<Built>)]) -> Result<(), String> {
     let tx = conn.transaction().map_err(|e| format!("Begin events: {e}"))?;
+    for (event_id, built) in manual {
+        match built {
+            Some(event) => {
+                update_event(&tx, *event_id, event)?;
+                set_members(&tx, *event_id, &event.asset_ids)?;
+            }
+            None => {
+                tx.execute("DELETE FROM event_assets WHERE event_id = ?1", [event_id])
+                    .and_then(|_| tx.execute("DELETE FROM events WHERE id = ?1", [event_id]))
+                    .map_err(|e| format!("Remove event: {e}"))?;
+            }
+        }
+    }
     let old_membership: HashMap<i64, i64> = {
         let mut stmt = tx
-            .prepare("SELECT asset_id, event_id FROM event_assets")
+            .prepare("SELECT ea.asset_id, ea.event_id FROM event_assets ea JOIN events e ON e.id = ea.event_id WHERE e.manual = 0")
             .map_err(|e| format!("Read events: {e}"))?;
         let rows = stmt
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
             .map_err(|e| format!("Read events: {e}"))?;
         rows.collect::<Result<_, _>>().map_err(|e| format!("Read events: {e}"))?
     };
-    let mut reused = std::collections::HashSet::new();
-    tx.execute("DELETE FROM event_assets", []).map_err(|e| format!("Clear events: {e}"))?;
-    for event in built {
+    tx.execute("DELETE FROM event_assets WHERE event_id IN (SELECT id FROM events WHERE manual = 0)", [])
+        .map_err(|e| format!("Clear events: {e}"))?;
+    let mut reused = HashSet::new();
+    for event in automatic {
         let mut overlaps: HashMap<i64, usize> = HashMap::new();
         for id in &event.asset_ids {
             if let Some(&old) = old_membership.get(id) {
@@ -318,12 +402,7 @@ fn store(conn: &mut Connection, built: &[Built]) -> Result<(), String> {
             .map(|(old, _)| old);
         let event_id = match previous {
             Some(old) => {
-                tx.execute(
-                    "UPDATE events SET kind = ?1, place_id = ?2, start_at = ?3, end_at = ?4, cover_asset_id = ?5, asset_count = ?6
-                     WHERE id = ?7",
-                    (event.kind, event.place_id, &event.start_at, &event.end_at, event.cover, event.asset_ids.len(), old),
-                )
-                .map_err(|e| format!("Update event: {e}"))?;
+                update_event(&tx, old, event)?;
                 old
             }
             None => {
@@ -345,16 +424,97 @@ fn store(conn: &mut Connection, built: &[Built]) -> Result<(), String> {
             }
         };
         reused.insert(event_id);
-        let mut insert = tx
-            .prepare_cached("INSERT INTO event_assets (event_id, asset_id) VALUES (?1, ?2)")
-            .map_err(|e| format!("Store event: {e}"))?;
-        for id in &event.asset_ids {
-            insert.execute((event_id, id)).map_err(|e| format!("Store event: {e}"))?;
-        }
+        set_members(&tx, event_id, &event.asset_ids)?;
     }
     tx.execute("DELETE FROM events WHERE id NOT IN (SELECT DISTINCT event_id FROM event_assets)", [])
         .map_err(|e| format!("Remove old events: {e}"))?;
     tx.commit().map_err(|e| format!("Commit events: {e}"))
+}
+
+/// Forces the next `refresh` to rebuild (after an edit).
+fn invalidate(conn: &Connection) -> Result<(), String> {
+    conn.execute("DELETE FROM meta WHERE key = 'events_signature'", [])
+        .map(|_| ())
+        .map_err(|e| format!("Reset events state: {e}"))
+}
+
+// ---------------------------------------------------------------------------
+// Edits (they make events manual, so rebuilds keep them)
+// ---------------------------------------------------------------------------
+
+fn event_members(conn: &Connection, event_id: i64) -> Result<Vec<i64>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT ea.asset_id FROM event_assets ea JOIN assets a ON a.id = ea.asset_id
+             WHERE ea.event_id = ?1 ORDER BY COALESCE(a.captured_at, a.imported_at), a.id",
+        )
+        .map_err(|e| format!("Read event: {e}"))?;
+    let rows = stmt.query_map([event_id], |row| row.get(0)).map_err(|e| format!("Read event: {e}"))?;
+    rows.collect::<Result<_, _>>().map_err(|e| format!("Read event: {e}"))
+}
+
+/// Merges events into the first one (keeping the first user title found).
+pub fn merge(conn: &mut Connection, event_ids: &[i64]) -> Result<i64, String> {
+    let (&target, others) = event_ids.split_first().ok_or("No events to merge")?;
+    let tx = conn.transaction().map_err(|e| format!("Begin merge: {e}"))?;
+    let mut members = event_members(&tx, target)?;
+    for &other in others.iter().filter(|&&id| id != target) {
+        members.extend(event_members(&tx, other)?);
+        tx.execute(
+            "UPDATE events SET title = COALESCE(title, (SELECT title FROM events WHERE id = ?2)) WHERE id = ?1",
+            (target, other),
+        )
+        .and_then(|_| tx.execute("DELETE FROM event_assets WHERE event_id = ?1", [other]))
+        .and_then(|_| tx.execute("DELETE FROM events WHERE id = ?1", [other]))
+        .map_err(|e| format!("Merge events: {e}"))?;
+    }
+    set_members(&tx, target, &members)?;
+    tx.execute("UPDATE events SET manual = 1 WHERE id = ?1", [target])
+        .map_err(|e| format!("Merge events: {e}"))?;
+    invalidate(&tx)?;
+    tx.commit().map_err(|e| format!("Commit merge: {e}"))?;
+    Ok(target)
+}
+
+/// Splits an event: photos from `first_asset_id` on form a new event.
+pub fn split(conn: &mut Connection, event_id: i64, first_asset_id: i64) -> Result<i64, String> {
+    let tx = conn.transaction().map_err(|e| format!("Begin split: {e}"))?;
+    let members = event_members(&tx, event_id)?;
+    let at = members
+        .iter()
+        .position(|&id| id == first_asset_id)
+        .filter(|&at| at > 0)
+        .ok_or("Choose a photo after the first one of the event")?;
+    let (start, end): (String, String) = tx
+        .query_row("SELECT start_at, end_at FROM events WHERE id = ?1", [event_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|e| format!("Read event: {e}"))?;
+    tx.execute(
+        "INSERT INTO events (start_at, end_at, asset_count, manual, created_at) VALUES (?1, ?2, ?3, 1, ?4)",
+        (&start, &end, members.len() - at, Local::now().to_rfc3339()),
+    )
+    .map_err(|e| format!("Split event: {e}"))?;
+    let new_event = tx.last_insert_rowid();
+    set_members(&tx, event_id, &members[..at])?;
+    set_members(&tx, new_event, &members[at..])?;
+    tx.execute("UPDATE events SET manual = 1 WHERE id = ?1", [event_id])
+        .map_err(|e| format!("Split event: {e}"))?;
+    invalidate(&tx)?;
+    tx.commit().map_err(|e| format!("Commit split: {e}"))?;
+    Ok(new_event)
+}
+
+/// Removes photos from an event; they are not put in automatic events again.
+pub fn remove_assets(conn: &mut Connection, event_id: i64, asset_ids: &[i64]) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| format!("Begin remove: {e}"))?;
+    for id in asset_ids {
+        tx.execute("DELETE FROM event_assets WHERE event_id = ?1 AND asset_id = ?2", (event_id, id))
+            .and_then(|_| tx.execute("INSERT OR IGNORE INTO event_exclusions (asset_id) VALUES (?1)", [id]))
+            .map_err(|e| format!("Remove from event: {e}"))?;
+    }
+    tx.execute("UPDATE events SET manual = 1 WHERE id = ?1", [event_id])
+        .map_err(|e| format!("Remove from event: {e}"))?;
+    invalidate(&tx)?;
+    tx.commit().map_err(|e| format!("Commit remove: {e}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -376,12 +536,23 @@ pub struct EventSummary {
     pub cover_version: i64,
     /// Named people in the event, most present first.
     pub people: Vec<String>,
+    /// A person of the event whose birthday falls on the event's dates.
+    pub birthday_of: Option<String>,
+    pub manual: bool,
 }
+
+/// `MM-DD` of the person's birthday is within the event's days (which may
+/// span New Year).
+const BIRTHDAY_IN_EVENT: &str = "(
+    (substr(e.start_at, 6, 5) <= substr(e.end_at, 6, 5)
+      AND substr(pe.birthday, -5) BETWEEN substr(e.start_at, 6, 5) AND substr(e.end_at, 6, 5))
+    OR (substr(e.start_at, 6, 5) > substr(e.end_at, 6, 5)
+      AND (substr(pe.birthday, -5) >= substr(e.start_at, 6, 5) OR substr(pe.birthday, -5) <= substr(e.end_at, 6, 5))))";
 
 /// Events, newest first.
 pub fn list(conn: &Connection, root: &Path) -> Result<Vec<EventSummary>, String> {
     let mut stmt = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT e.id, e.title, e.kind, p.name, p.country_code, e.start_at, e.end_at, e.asset_count,
                     v.rel_path, COALESCE(a.thumb_version, 0),
                     (SELECT group_concat(name, char(31)) FROM (
@@ -389,13 +560,20 @@ pub fn list(conn: &Connection, root: &Path) -> Result<Vec<EventSummary>, String>
                        JOIN faces f ON f.asset_id = ea.asset_id
                        JOIN people pe ON pe.id = f.person_id
                        WHERE ea.event_id = e.id AND pe.name IS NOT NULL AND pe.hidden = 0
-                       GROUP BY pe.id ORDER BY COUNT(*) DESC, pe.name LIMIT 4))
+                       GROUP BY pe.id ORDER BY COUNT(*) DESC, pe.name LIMIT 4)),
+                    (SELECT pe.name FROM event_assets ea
+                       JOIN faces f ON f.asset_id = ea.asset_id
+                       JOIN people pe ON pe.id = f.person_id
+                       WHERE ea.event_id = e.id AND pe.name IS NOT NULL AND pe.hidden = 0
+                         AND pe.birthday IS NOT NULL AND {BIRTHDAY_IN_EVENT}
+                       GROUP BY pe.id ORDER BY COUNT(*) DESC LIMIT 1),
+                    e.manual
              FROM events e
              LEFT JOIN places p ON p.id = e.place_id
              LEFT JOIN assets a ON a.id = e.cover_asset_id
              LEFT JOIN asset_variants v ON v.asset_id = e.cover_asset_id AND v.variant_type = 'medium_thumb'
-             ORDER BY e.start_at DESC",
-        )
+             ORDER BY e.start_at DESC"
+        ))
         .map_err(|e| format!("List events: {e}"))?;
     let rows = stmt
         .query_map([], |row| {
@@ -416,6 +594,8 @@ pub fn list(conn: &Connection, root: &Path) -> Result<Vec<EventSummary>, String>
                     .get::<_, Option<String>>(10)?
                     .map(|names| names.split('\u{1f}').map(str::to_string).collect())
                     .unwrap_or_default(),
+                birthday_of: row.get(11)?,
+                manual: row.get(12)?,
             })
         })
         .map_err(|e| format!("List events: {e}"))?;

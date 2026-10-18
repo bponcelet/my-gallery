@@ -87,6 +87,7 @@ pub enum AssetScope {
     Import { import_id: i64 },
     Person { person_id: i64 },
     Event { event_id: i64 },
+    Trip { trip_id: i64 },
 }
 
 /// Additional filter from the "Filter By" menu.

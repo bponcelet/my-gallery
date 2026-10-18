@@ -74,6 +74,16 @@ impl QuerySql {
                     format!("{VISIBLE} AND a.id IN (SELECT asset_id FROM event_assets WHERE event_id = :event_id)"),
                 )
             }
+            AssetScope::Trip { trip_id } => {
+                params.push((":trip_id", Value::Integer(trip_id)));
+                timeline(
+                    "assets a",
+                    format!(
+                        "{VISIBLE} AND a.id IN (SELECT ea.asset_id FROM trip_events te
+                           JOIN event_assets ea ON ea.event_id = te.event_id WHERE te.trip_id = :trip_id)"
+                    ),
+                )
+            }
             AssetScope::Deleted => ("assets a", "a.deleted_at IS NOT NULL".into(), "a.deleted_at", true),
         };
         match query.filter {
@@ -791,6 +801,7 @@ pub fn purge_deleted(
             "DELETE FROM face_rejections WHERE face_id IN (SELECT id FROM faces WHERE asset_id = ?1)",
             "DELETE FROM faces WHERE asset_id = ?1",
             "DELETE FROM event_assets WHERE asset_id = ?1",
+            "DELETE FROM event_exclusions WHERE asset_id = ?1",
             "DELETE FROM asset_variants WHERE asset_id = ?1",
             "DELETE FROM album_assets WHERE asset_id = ?1",
             "DELETE FROM asset_keywords WHERE asset_id = ?1",

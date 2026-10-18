@@ -29,13 +29,30 @@ import {
   rotate,
   setHidden,
   setOffload,
+  showNotice,
   toggleFavorite,
 } from "../composables/useActions";
 import { formatDate, formatGroupLabel } from "../format";
 import { t } from "../i18n";
 import { albums, libraryPath, libraryVersion } from "../stores/library";
-import { namePerson, people, refreshPeople } from "../stores/people";
-import { eventDates, eventPeople, eventTitle, events, refreshEvents, renameEvent, resetEventTitle } from "../stores/events";
+import { editBirthday, namePerson, people, refreshPeople } from "../stores/people";
+import {
+  eventDates,
+  eventPeople,
+  eventTitle,
+  events,
+  mergeWith,
+  neighborEvent,
+  refreshEvents,
+  removeFromEvent,
+  renameEvent,
+  renameTrip,
+  resetEventTitle,
+  resetTripTitle,
+  splitEventAt,
+  trips,
+  tripTitle,
+} from "../stores/events";
 import { browseQuery, browseReturnPath } from "../stores/selection";
 import { MAX_TILE_SIZE, MIN_TILE_SIZE, settings, updateSettings } from "../stores/settings";
 import { libraryMode, selectAllRequests, type LibraryMode as ViewMode } from "../stores/view";
@@ -59,6 +76,8 @@ const scope = computed<AssetScope | null>(() => {
       return Number.isNaN(routeId.value) ? null : { kind: "person", person_id: routeId.value };
     case "event":
       return Number.isNaN(routeId.value) ? null : { kind: "event", event_id: routeId.value };
+    case "trip":
+      return Number.isNaN(routeId.value) ? null : { kind: "trip", trip_id: routeId.value };
     default:
       return { kind: scopeKind.value } as AssetScope;
   }
@@ -74,12 +93,33 @@ watch(scopeKind, (kind) => kind === "person" && void refreshPeople(), { immediat
 const event = computed(() =>
   scopeKind.value === "event" ? events.value.find((item) => item.id === routeId.value) : undefined
 );
-watch(scopeKind, (kind) => kind === "event" && void refreshEvents(), { immediate: true });
+watch(scopeKind, (kind) => (kind === "event" || kind === "trip") && void refreshEvents(), { immediate: true });
+const trip = computed(() =>
+  scopeKind.value === "trip" ? trips.value.find((item) => item.id === routeId.value) : undefined
+);
+const previousEvent = computed(() => (event.value ? neighborEvent(event.value, "previous") : undefined));
+const nextEvent = computed(() => (event.value ? neighborEvent(event.value, "next") : undefined));
+
+async function splitHere(ids: number[]) {
+  if (!event.value || ids.length !== 1) return;
+  try {
+    const created = await splitEventAt(event.value, ids[0]);
+    showNotice(t("events.splitDone"));
+    await router.push(`/events/${created}`);
+  } catch (error) {
+    showNotice(String(error));
+  }
+}
+
+async function onRemoveFromEvent(ids: number[]) {
+  if (event.value) await removeFromEvent(event.value, ids);
+}
 const importLabel = ref("");
 const title = computed(() => {
   if (scopeKind.value === "album") return album.value?.name ?? t("photos.album");
   if (scopeKind.value === "person") return person.value?.name ?? t("people.unnamedPerson");
   if (scopeKind.value === "event") return event.value ? eventTitle(event.value) : t("events.event");
+  if (scopeKind.value === "trip") return trip.value ? tripTitle(trip.value) : t("events.trip");
   if (scopeKind.value === "import") return importLabel.value || t("photos.import");
   return t((route.meta.titleKey as string | undefined) ?? "nav.library");
 });
@@ -309,6 +349,7 @@ onBeforeUnmount(() => {
             {{ $t(`photos.modes.${option}`) }}
           </button>
         </div>
+        <div v-else-if="trip" class="import-subtitle">{{ eventDates(trip) }}</div>
         <div v-else-if="event" class="import-subtitle">
           {{ [eventDates(event), eventPeople(event)].filter(Boolean).join(" · ") }}
         </div>
@@ -332,11 +373,18 @@ onBeforeUnmount(() => {
         <template v-if="event">
           <button class="ghost" @click="renameEvent(event)">{{ $t("common.rename") }}</button>
           <button v-if="event.title" class="ghost" @click="resetEventTitle(event)">{{ $t("events.autoTitle") }}</button>
+          <button v-if="previousEvent" class="ghost" @click="mergeWith(event, 'previous')">{{ $t("events.mergePrevious") }}</button>
+          <button v-if="nextEvent" class="ghost" @click="mergeWith(event, 'next')">{{ $t("events.mergeNext") }}</button>
+        </template>
+        <template v-if="trip">
+          <button class="ghost" @click="renameTrip(trip)">{{ $t("common.rename") }}</button>
+          <button v-if="trip.title" class="ghost" @click="resetTripTitle(trip)">{{ $t("events.autoTitle") }}</button>
         </template>
         <template v-if="person">
           <button class="ghost" @click="namePerson(person)">
             {{ person.name ? $t("common.rename") : $t("people.addName") }}
           </button>
+          <button v-if="person.name" class="ghost" @click="editBirthday(person)">{{ $t("people.birthday") }}</button>
         </template>
         <template v-if="album">
           <button class="ghost" @click="renameAlbum(album)">{{ $t("common.rename") }}</button>
@@ -368,6 +416,12 @@ onBeforeUnmount(() => {
             <button v-if="album" class="ghost" @click="run((ids) => removeFromAlbum(album!.id, ids), true)">
               {{ $t("photos.removeFromAlbum") }}
             </button>
+            <template v-if="event">
+              <button class="ghost" @click="run(onRemoveFromEvent, true)">{{ $t("events.removeFromEvent") }}</button>
+              <button class="ghost" :disabled="selectionCount !== 1" :title="$t('events.splitHelp')" @click="run(splitHere, true)">
+                {{ $t("events.splitHere") }}
+              </button>
+            </template>
             <button class="ghost" @click="deleteSelection">{{ $t("common.delete") }}</button>
           </template>
         </template>

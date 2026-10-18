@@ -20,7 +20,7 @@ use crate::{
     model_store::{self, ModelDownloads, ModelInfo, ModelProgress},
     semantic,
     faces::{self, AssetFace, PersonSummary},
-    events::{self, EventSummary},
+    events::{self, trips::{self, TripSummary}, EventSummary},
     models::{
         AlbumSummary, AssetNeighbors, AssetQuery, AssetSummary, AssetTile, DateAdjustment,
         Granularity, ImportCandidate, ImportOptions, ImportProgress, ImportScanResult, ImportStatus,
@@ -701,6 +701,60 @@ pub fn list_events(library_path: String) -> Result<Vec<EventSummary>, String> {
 #[tauri::command(async)]
 pub fn rename_event(library_path: String, event_id: i64, title: Option<String>) -> Result<(), String> {
     events::rename(&db::open(&PathBuf::from(library_path))?, event_id, title.as_deref())
+}
+
+/// Rebuilds events right away after an edit (cheap when nothing changed).
+fn refresh_events(app: &tauri::AppHandle, conn: &mut rusqlite::Connection) -> Result<(), String> {
+    events::refresh(conn, &config::models_dir(app)?, &config::settings(app)?).map(|_| ())
+}
+
+#[tauri::command]
+pub async fn merge_events(app: tauri::AppHandle, library_path: String, event_ids: Vec<i64>) -> Result<i64, String> {
+    blocking(move || {
+        let mut conn = db::open(&PathBuf::from(library_path))?;
+        let merged = events::merge(&mut conn, &event_ids)?;
+        refresh_events(&app, &mut conn)?;
+        Ok(merged)
+    })
+    .await
+}
+
+/// Photos from `first_asset_id` on become a new event; returns its id.
+#[tauri::command]
+pub async fn split_event(app: tauri::AppHandle, library_path: String, event_id: i64, first_asset_id: i64) -> Result<i64, String> {
+    blocking(move || {
+        let mut conn = db::open(&PathBuf::from(library_path))?;
+        let created = events::split(&mut conn, event_id, first_asset_id)?;
+        refresh_events(&app, &mut conn)?;
+        Ok(created)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remove_from_event(app: tauri::AppHandle, library_path: String, event_id: i64, asset_ids: Vec<i64>) -> Result<(), String> {
+    blocking(move || {
+        let mut conn = db::open(&PathBuf::from(library_path))?;
+        events::remove_assets(&mut conn, event_id, &asset_ids)?;
+        refresh_events(&app, &mut conn)
+    })
+    .await
+}
+
+#[tauri::command(async)]
+pub fn list_trips(library_path: String) -> Result<Vec<TripSummary>, String> {
+    let root = PathBuf::from(library_path);
+    trips::list(&db::open(&root)?, &root)
+}
+
+#[tauri::command(async)]
+pub fn rename_trip(library_path: String, trip_id: i64, title: Option<String>) -> Result<(), String> {
+    trips::rename(&db::open(&PathBuf::from(library_path))?, trip_id, title.as_deref())
+}
+
+#[tauri::command(async)]
+pub fn set_person_birthday(library_path: String, person_id: i64, birthday: Option<String>) -> Result<(), String> {
+    faces::set_birthday(&db::open(&PathBuf::from(library_path))?, person_id, birthday.as_deref())
 }
 
 #[tauri::command(async)]
