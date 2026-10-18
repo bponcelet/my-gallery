@@ -23,7 +23,7 @@ use tauri::{Emitter, Manager};
 
 use crate::{
     config::{self, Settings},
-    db, media, places, storage,
+    db, media, places, semantic, storage,
 };
 
 /// Background runs happen at least this often.
@@ -36,8 +36,6 @@ const STARTUP_DELAY: Duration = Duration::from_secs(5);
 const BATCH_SIZE: i64 = 16;
 
 /// A library item to analyze.
-// Read by the analyzers of content search and People (none registered yet).
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone)]
 pub struct AnalysisItem {
     pub asset_id: i64,
@@ -49,7 +47,6 @@ pub struct AnalysisItem {
     pub rotation: i64,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl AnalysisItem {
     /// The best local image of the item, at most `max_edge` pixels, turned as
     /// displayed: the original if it is a local still image, else its preview,
@@ -86,9 +83,9 @@ pub trait Analyzer: Send + Sync {
     fn analyze(&self, conn: &Connection, root: &Path, item: &AnalysisItem) -> Result<(), String>;
 }
 
-/// Analyzers of the app, in run order. Content search and People add theirs.
-fn registered(_models_dir: &Path) -> Vec<Box<dyn Analyzer>> {
-    Vec::new()
+/// Analyzers of the app, in run order.
+fn registered(models_dir: &Path) -> Vec<Box<dyn Analyzer>> {
+    vec![Box::new(semantic::ContentAnalyzer { models_dir: models_dir.to_path_buf() })]
 }
 
 const PENDING_FROM: &str = "FROM assets a

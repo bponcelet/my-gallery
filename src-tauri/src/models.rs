@@ -110,6 +110,9 @@ pub struct AssetQuery {
     pub search: Option<String>,
     #[serde(default)]
     pub newest_first: bool,
+    /// Items matching `search` by content (filled in by the backend).
+    #[serde(skip)]
+    pub content_matches: Option<Vec<i64>>,
 }
 
 impl AssetQuery {
@@ -119,6 +122,7 @@ impl AssetQuery {
             filter: MediaFilter::All,
             search: None,
             newest_first: false,
+            content_matches: None,
         }
     }
 }

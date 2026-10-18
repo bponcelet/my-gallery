@@ -16,6 +16,7 @@ export const settings = ref<Settings>({
   language: "system",
   analysis_paused: false,
   analyze_on_battery: false,
+  content_search: false,
 });
 
 export async function loadSettings() {

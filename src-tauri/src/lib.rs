@@ -13,6 +13,7 @@ mod media;
 mod model_store;
 mod models;
 mod places;
+mod semantic;
 mod storage;
 mod sync;
 mod thumbnails;

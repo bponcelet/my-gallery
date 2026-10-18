@@ -15,7 +15,9 @@ import {
   analysisTaskName,
   cancelModelDownload,
   deleteModel,
+  downloadFeatureModels,
   downloadModel,
+  featureModels,
   modelProgress,
   refreshModels,
 } from "../stores/analysis";
@@ -82,6 +84,35 @@ const analysisLine = computed(() => {
 async function analyzeNow() {
   await api.analyzeNow();
 }
+
+const searchModels = featureModels("search");
+
+async function setContentSearch(enabled: boolean) {
+  await updateSettings({ content_search: enabled });
+  if (enabled) await downloadSearchModels();
+}
+
+async function downloadSearchModels() {
+  try {
+    await downloadFeatureModels("search");
+    status.value = t("settings.analysis.contentReady");
+  } catch (error) {
+    status.value = t("settings.analysis.downloadFailed", { name: t("settings.analysis.contentTitle"), error: String(error) });
+  }
+}
+
+const searchModelsLine = computed(() => {
+  const state = searchModels.value;
+  if (state.models.length === 0) return "";
+  if (state.downloading) {
+    return t("settings.analysis.downloading", {
+      done: formatFileSize(state.done),
+      total: formatFileSize(state.total),
+    });
+  }
+  if (state.installed) return t("settings.analysis.modelsReady");
+  return t("settings.analysis.modelsNeeded", { size: formatFileSize(state.total) });
+});
 
 async function download(model: ModelInfo) {
   try {
@@ -398,6 +429,28 @@ function revealLibrary() {
             {{ $t("settings.analysis.analyzeNow") }}
           </button>
         </div>
+      </section>
+      <section class="settings-card">
+        <h3>{{ $t("settings.analysis.contentTitle") }}</h3>
+        <p class="settings-subtitle">{{ $t("settings.analysis.contentText") }}</p>
+        <label class="option">
+          <input
+            type="checkbox"
+            :checked="settings.content_search"
+            :disabled="searchModels.downloading"
+            @change="setContentSearch(($event.target as HTMLInputElement).checked)"
+          />
+          {{ $t("settings.analysis.contentOption") }}
+        </label>
+        <p v-if="searchModelsLine" class="settings-subtitle">{{ searchModelsLine }}</p>
+        <progress v-if="searchModels.downloading" :value="searchModels.done" :max="Math.max(1, searchModels.total)"></progress>
+        <button
+          v-if="settings.content_search && !searchModels.installed && !searchModels.downloading"
+          class="ghost"
+          @click="downloadSearchModels"
+        >
+          {{ $t("settings.analysis.downloadModels") }}
+        </button>
       </section>
       <section class="settings-card">
         <h3>{{ $t("settings.analysis.placesTitle") }}</h3>

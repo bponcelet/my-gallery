@@ -153,6 +153,7 @@ export type Settings = {
   language: string;
   analysis_paused: boolean;
   analyze_on_battery: boolean;
+  content_search: boolean;
 };
 
 export type AnalysisStatus = {

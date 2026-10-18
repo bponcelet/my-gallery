@@ -17,7 +17,7 @@ Status: draft, 2026-10-18. Covers the "intelligence" features that build on each
 | Step | Content | Depends on |
 |---|---|---|
 | A | i18n + Language setting; GPS extraction and offline place names; model manager (download, checksum, license display); background analysis queue — **done** | — |
-| B | ONNX Runtime; content search (multilingual CLIP) | A |
+| B | ONNX Runtime; content search (multilingual CLIP) — **done** (scene tags moved to D) | A |
 | C | Faces and People | A |
 | D | Events | A (time, places), B (scene tags), C (people) |
 | E | Sharing (WhatsApp, drive export, groups, automation setting) | C, D |
@@ -48,10 +48,15 @@ Status: draft, 2026-10-18. Covers the "intelligence" features that build on each
 
 ## 4. Step B — content search
 
-- **Models:** OpenAI CLIP ViT-B/32 image encoder (MIT) + `sentence-transformers/clip-ViT-B-32-multilingual-v1` text encoder (Apache 2.0, 50+ languages incl. French). Alternative if quality requires: Google SigLIP multilingual (Apache 2.0).
-- **Storage:** one 512-d embedding per asset, quantized to `f16` (1 KB/asset) in `asset_embeddings (asset_id, model, vector BLOB)`.
-- **Search:** text query → embedding → cosine similarity over all embeddings in memory (100,000 × 512 × f16 ≈ 100 MB; < 50 ms). Combined with the FTS search: FTS matches first, then semantic matches above a threshold.
-- **Scene tags:** zero-shot classification of each embedding against a curated, translated vocabulary (≈300 labels: beach, snow, birthday cake, wedding, concert, document, screenshot…) stored as `asset_tags (asset_id, tag, score)`; used for filters and event titles.
+- **Runtime:** ONNX Runtime 1.28 through `ort` 2.0.0-rc.13 (rc.14 needs Rust 1.92), CPU execution provider, statically linked prebuilt binaries. The Windows binaries always link DirectML: `build.rs` delay-loads `DirectML.dll`, so the app never needs it (the int8 models run best on the CPU anyway). Like the rest of the app, it needs the Visual C++ runtime.
+- **Models** (setting *Content search*, off by default; 217 MB downloaded once from Hugging Face URLs pinned to a commit, checked by SHA-256):
+  - image: OpenAI CLIP ViT-B/32 vision encoder, 8-bit (`Xenova/clip-vit-base-patch32`, `vision_model_quantized.onnx`, 89 MB, MIT);
+  - text: `sentence-transformers/clip-ViT-B-32-multilingual-v1`, 8-bit (`model_qint8_arm64.onnx`, 135 MB, Apache 2.0) + its tokenizer and the 768→512 projection (`2_Dense`), applied after mean pooling.
+- **Quality check** (ignored test `semantic::eval`, 380 real photos): 8-bit and full-precision image embeddings agree (median cosine 0.97) and gave results of similar quality, so the 8-bit models are used (4× smaller). Image encoding takes 14 ms per photo on the CPU (decoding takes longer); a full analysis of 380 photos took 100 s in a debug build.
+- **Analyzer** `content` (version 1): best local image at 512 px → CLIP preprocessing (shortest edge 224, bicubic, center crop) → unit 512-d embedding stored as f16 in `asset_embeddings (asset_id, model, vector)` (schema v8).
+- **Matching:** raw CLIP scores are close together and their level depends on the query, so a fixed threshold does not work. An item matches when its score is at least **0.05 above the query's baseline** (25th percentile over the library; 0.20 below 50 items). Tuned on the real library: queries for absent things (food, documents, screenshots) return nothing; frequent ones (monkeys, waterfalls) keep their many matches. Single French words are weaker than English ones ("singe" finds nothing, "un singe" works).
+- **Search:** content matches are added to the text search results (`text OR content`, within the current view and filters), still sorted by date. The query embedding (cached) takes ~0.5 s the first time the text model loads, then searches take ~13 ms. The library's embeddings stay in memory (2 KB per item), reloaded when they change (at most every 10 s during analysis).
+- **Later:** scene tags (zero-shot labels for filters and event titles) come with Step D; result ranking by relevance could be offered as a sort option.
 
 ## 5. Step C — people
 

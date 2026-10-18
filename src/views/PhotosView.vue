@@ -304,7 +304,7 @@ onBeforeUnmount(() => {
             v-model="searchInput"
             type="search"
             data-search
-            :placeholder="$t('photos.searchPlaceholder')"
+            :placeholder="settings.content_search ? $t('photos.searchPlaceholderContent') : $t('photos.searchPlaceholder')"
             @keydown.escape="searchInput = ''"
           />
         </div>

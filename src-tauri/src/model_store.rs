@@ -3,6 +3,7 @@
 //! belong to the computer, so they are neither bundled with the app nor kept
 //! in the library.
 
+use crate::semantic;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -32,8 +33,13 @@ pub struct ModelSpec {
     pub license_url: &'static str,
 }
 
-/// Models the app can download; each feature adds the models it uses.
-pub const CATALOG: &[ModelSpec] = &[];
+/// Models the app can download, by feature.
+pub const CATALOG: &[ModelSpec] = &[
+    semantic::VISION_MODEL,
+    semantic::TEXT_MODEL,
+    semantic::TOKENIZER,
+    semantic::PROJECTION,
+];
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct ModelInfo {

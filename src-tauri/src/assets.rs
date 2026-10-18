@@ -70,9 +70,23 @@ impl QuerySql {
             MediaFilter::Offloaded => filter.push_str(" AND a.offloaded = 1"),
             MediaFilter::NotBackedUp => filter.push_str(&format!(" AND NOT {BACKED_UP}")),
         }
-        if let Some(expression) = query.search.as_deref().and_then(fts::match_expression) {
-            filter.push_str(" AND a.id IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH :search)");
+        let text_match = query.search.as_deref().and_then(fts::match_expression);
+        let content_match = query.content_matches.as_ref().map(|ids| {
+            serde_json::to_string(ids).unwrap_or_else(|_| "[]".into())
+        });
+        const TEXT: &str = "a.id IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH :search)";
+        const CONTENT: &str = "a.id IN (SELECT value FROM json_each(:content))";
+        match (&text_match, &content_match) {
+            (Some(_), Some(_)) => filter.push_str(&format!(" AND ({TEXT} OR {CONTENT})")),
+            (Some(_), None) => filter.push_str(&format!(" AND {TEXT}")),
+            (None, Some(_)) => filter.push_str(&format!(" AND {CONTENT}")),
+            (None, None) => {}
+        }
+        if let Some(expression) = text_match {
             params.push((":search", Value::Text(expression)));
+        }
+        if let Some(ids) = content_match {
+            params.push((":content", Value::Text(ids)));
         }
         Self { from, filter, sort_key, descending, params }
     }
@@ -747,6 +761,7 @@ pub fn purge_deleted(
             "DELETE FROM asset_keywords WHERE asset_id = ?1",
             "DELETE FROM asset_copies WHERE asset_id = ?1",
             "DELETE FROM asset_analysis WHERE asset_id = ?1",
+            "DELETE FROM asset_embeddings WHERE asset_id = ?1",
             "DELETE FROM assets WHERE id = ?1",
         ] {
             tx.execute(table_sql, [asset_id])
@@ -897,6 +912,14 @@ pub mod tests {
         assert_eq!(asset.title.as_deref(), Some("Beach day"));
         assert_eq!(asset.caption, None);
         assert_eq!(asset.keywords, vec!["Family".to_string()]);
+
+        // Content matches are added to the text matches, within the scope.
+        let content = |text: &str, ids: Vec<i64>| AssetQuery { search: Some(text.into()), content_matches: Some(ids), ..library() };
+        assert_eq!(list_ids(&conn, &content("holiday", vec![b]), 0, 10)?, vec![b, a]);
+        assert_eq!(list_ids(&conn, &content("sunset", vec![a]), 0, 10)?, vec![a]);
+        assert_eq!(count(&conn, &content("sunset", vec![]))?, 0);
+        set_flag(&mut conn, &[a], Flag::Hidden, true)?;
+        assert_eq!(list_ids(&conn, &content("sunset", vec![a, b]), 0, 10)?, vec![b], "hidden items stay hidden");
         Ok(())
     }
 

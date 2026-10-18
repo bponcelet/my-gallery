@@ -53,14 +53,42 @@ export async function refreshModels() {
 
 /** Downloads a model; rejects with the error message on failure or cancel. */
 export async function downloadModel(modelId: string) {
-  const download = api.downloadModel(modelId);
-  await refreshModels();
+  // Shown at once: listing the models right away could run before the
+  // backend registers the download.
+  aiModels.value = aiModels.value.map((model) => (model.id === modelId ? { ...model, downloading: true } : model));
   try {
-    await download;
+    await api.downloadModel(modelId);
   } finally {
     const { [modelId]: _done, ...rest } = modelProgress.value;
     modelProgress.value = rest;
     await refreshModels();
+  }
+}
+
+/** Download state of a feature's models (e.g. `search`). */
+export function featureModels(feature: string) {
+  return computed(() => {
+    const models = aiModels.value.filter((model) => model.feature === feature);
+    const total = models.reduce((sum, model) => sum + model.size, 0);
+    const done = models.reduce(
+      (sum, model) => sum + (model.installed ? model.size : (modelProgress.value[model.id]?.done ?? 0)),
+      0
+    );
+    return {
+      models,
+      total,
+      done,
+      installed: models.length > 0 && models.every((model) => model.installed),
+      downloading: models.some((model) => model.downloading),
+    };
+  });
+}
+
+/** Downloads the missing models of a feature, one after the other. */
+export async function downloadFeatureModels(feature: string) {
+  await refreshModels();
+  for (const model of aiModels.value.filter((m) => m.feature === feature && !m.installed && !m.downloading)) {
+    await downloadModel(model.id);
   }
 }
 

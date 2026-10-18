@@ -31,6 +31,8 @@ pub struct Settings {
     pub analysis_paused: bool,
     /// Keep analyzing on battery power (paused otherwise).
     pub analyze_on_battery: bool,
+    /// Search photos by what they show (downloads the CLIP models).
+    pub content_search: bool,
 }
 
 impl Default for Settings {
@@ -45,6 +47,7 @@ impl Default for Settings {
             language: "system".into(),
             analysis_paused: false,
             analyze_on_battery: false,
+            content_search: false,
         }
     }
 }

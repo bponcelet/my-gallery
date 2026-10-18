@@ -18,6 +18,7 @@ use crate::{
     import::{self, ImportJobState, ImportState},
     library,
     model_store::{self, ModelDownloads, ModelInfo, ModelProgress},
+    semantic,
     models::{
         AlbumSummary, AssetNeighbors, AssetQuery, AssetSummary, AssetTile, DateAdjustment,
         Granularity, ImportCandidate, ImportOptions, ImportProgress, ImportScanResult, ImportStatus,
@@ -120,13 +121,29 @@ pub fn update_settings(app: tauri::AppHandle, settings: Settings) -> Result<Sett
 // Browsing
 // ---------------------------------------------------------------------------
 
+/// Adds the items matching the search by content (when content search is on).
+fn with_content_matches(app: &tauri::AppHandle, conn: &rusqlite::Connection, root: &std::path::Path, mut query: AssetQuery) -> AssetQuery {
+    let Some(text) = query.search.clone() else { return query };
+    let found = config::settings(app).and_then(|settings| {
+        semantic::search(conn, root, &config::models_dir(app)?, &settings, &text)
+    });
+    match found {
+        Ok(matches) => query.content_matches = matches,
+        Err(err) => eprintln!("[search] content search failed: {err}"),
+    }
+    query
+}
+
 #[tauri::command(async)]
-pub fn count_assets(library_path: String, query: AssetQuery) -> Result<i64, String> {
-    assets::count(&db::open(&PathBuf::from(library_path))?, &query)
+pub fn count_assets(app: tauri::AppHandle, library_path: String, query: AssetQuery) -> Result<i64, String> {
+    let root = PathBuf::from(library_path);
+    let conn = db::open(&root)?;
+    assets::count(&conn, &with_content_matches(&app, &conn, &root, query))
 }
 
 #[tauri::command(async)]
 pub fn list_assets(
+    app: tauri::AppHandle,
     library_path: String,
     query: AssetQuery,
     offset: i64,
@@ -134,17 +151,22 @@ pub fn list_assets(
 ) -> Result<Vec<AssetTile>, String> {
     let root = PathBuf::from(library_path);
     let conn = db::open(&root)?;
+    let query = with_content_matches(&app, &conn, &root, query);
     assets::list_tiles(&conn, &root, &query, offset.max(0), limit.clamp(0, MAX_PAGE_SIZE))
 }
 
 #[tauri::command(async)]
 pub fn list_asset_ids(
+    app: tauri::AppHandle,
     library_path: String,
     query: AssetQuery,
     offset: i64,
     limit: i64,
 ) -> Result<Vec<i64>, String> {
-    assets::list_ids(&db::open(&PathBuf::from(library_path))?, &query, offset.max(0), limit.max(0))
+    let root = PathBuf::from(library_path);
+    let conn = db::open(&root)?;
+    let query = with_content_matches(&app, &conn, &root, query);
+    assets::list_ids(&conn, &query, offset.max(0), limit.max(0))
 }
 
 #[tauri::command(async)]
@@ -155,22 +177,28 @@ pub fn get_asset(library_path: String, asset_id: i64) -> Result<Option<AssetSumm
 
 #[tauri::command(async)]
 pub fn get_asset_neighbors(
+    app: tauri::AppHandle,
     library_path: String,
     query: AssetQuery,
     asset_id: i64,
 ) -> Result<AssetNeighbors, String> {
-    assets::neighbors(&db::open(&PathBuf::from(library_path))?, &query, asset_id)
+    let root = PathBuf::from(library_path);
+    let conn = db::open(&root)?;
+    assets::neighbors(&conn, &with_content_matches(&app, &conn, &root, query), asset_id)
 }
 
 #[tauri::command(async)]
 pub fn get_timeline(
+    app: tauri::AppHandle,
     library_path: String,
     query: AssetQuery,
     granularity: Granularity,
     with_covers: bool,
 ) -> Result<Vec<TimelineGroup>, String> {
     let root = PathBuf::from(library_path);
-    assets::timeline_groups(&db::open(&root)?, &root, &query, granularity, with_covers)
+    let conn = db::open(&root)?;
+    let query = with_content_matches(&app, &conn, &root, query);
+    assets::timeline_groups(&conn, &root, &query, granularity, with_covers)
 }
 
 #[tauri::command(async)]
@@ -602,5 +630,8 @@ pub fn cancel_model_download(downloads: State<'_, ModelDownloads>, model_id: Str
 
 #[tauri::command(async)]
 pub fn delete_model(app: tauri::AppHandle, model_id: String) -> Result<(), String> {
-    model_store::remove(&config::models_dir(&app)?, model_store::find(&model_id)?)
+    let spec = model_store::find(&model_id)?;
+    // Loaded models keep their files open (and locked on Windows).
+    semantic::unload();
+    model_store::remove(&config::models_dir(&app)?, spec)
 }
