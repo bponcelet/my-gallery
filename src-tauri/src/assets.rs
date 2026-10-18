@@ -746,6 +746,7 @@ pub fn purge_deleted(
             "DELETE FROM album_assets WHERE asset_id = ?1",
             "DELETE FROM asset_keywords WHERE asset_id = ?1",
             "DELETE FROM asset_copies WHERE asset_id = ?1",
+            "DELETE FROM asset_analysis WHERE asset_id = ?1",
             "DELETE FROM assets WHERE id = ?1",
         ] {
             tx.execute(table_sql, [asset_id])

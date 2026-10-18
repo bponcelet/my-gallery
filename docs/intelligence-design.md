@@ -16,8 +16,8 @@ Status: draft, 2026-10-18. Covers the "intelligence" features that build on each
 
 | Step | Content | Depends on |
 |---|---|---|
-| A | i18n + Language setting; GPS extraction and offline place names; ONNX Runtime; model manager (download, checksum, license display); background analysis queue | — |
-| B | Content search (multilingual CLIP) | A |
+| A | i18n + Language setting; GPS extraction and offline place names; model manager (download, checksum, license display); background analysis queue — **done** | — |
+| B | ONNX Runtime; content search (multilingual CLIP) | A |
 | C | Faces and People | A |
 | D | Events | A (time, places), B (scene tags), C (people) |
 | E | Sharing (WhatsApp, drive export, groups, automation setting) | C, D |
@@ -34,16 +34,17 @@ Status: draft, 2026-10-18. Covers the "intelligence" features that build on each
 ### 3.2 Places
 
 - **GPS extraction:** EXIF GPS IFD (tag `0x8825`: latitude/longitude with N/S/E/W references) for JPEG, HEIC, TIFF-based RAW; ISO 6709 location strings in MP4/MOV (`©xyz`, `com.apple.quicktime.location.ISO6709`); `ZLATITUDE`/`ZLONGITUDE` from Apple Photos imports.
-- **Schema v6:** `assets.latitude`, `assets.longitude`, `assets.place_id`; table `places (id, name, admin1, country_code, latitude, longitude)` keeping only places actually used.
-- **Offline reverse geocoding:** nearest city from the GeoNames `cities1000` dump (≈130,000 places, CC BY 4.0), shipped as a compact binary resource (name, country, admin1, lat/lon). A grid index makes lookups O(1). Attribution in Settings › About.
+- **Schema v6:** `assets.latitude`, `assets.longitude`, `assets.place_id`, `assets.location_scanned`; table `places (id, name, country_code, country_names, latitude, longitude)` keeping only places actually used.
+- **Offline reverse geocoding:** GeoNames `cities1000` dump (CC BY 4.0) without city sections and historical places, bundled as `resources/places/cities.tsv` (161,752 places, 7.8 MB) and `countries.tsv` (country names in every app language), built by `scripts/build-places.mjs`. A 1° grid index makes lookups fast. The place is the largest city whose built-up area (a radius growing with the population) contains the point, else the nearest place within 50 km: the Eiffel Tower is in "Paris", not in the "Paris 16 Passy" district. City names are GeoNames' main names (not translated yet). Attribution in Settings › Analysis.
 - Search indexes place and country names (in the active language for countries).
 - Map view (later): needs map tiles; OpenStreetMap tiles have a usage policy that forbids heavy use by distributed apps without a tile provider, so a provider choice is required first.
 
-### 3.3 Model runtime and analysis queue
+### 3.3 Models and analysis queue
 
-- **ONNX Runtime** through the `ort` crate (MIT/Apache), execution providers: DirectML (Windows), CoreML (macOS), CPU fallback.
-- **Model manager:** models are downloaded the first time a feature is enabled (not bundled: 100–400 MB), from a pinned URL with SHA-256 verification, stored in the app data folder. Settings shows each model's name, size and license.
-- **Analysis queue:** state-based like the sync engine: for each analysis kind, assets whose `analysis_version` is below the current one are processed in the background, from the local thumbnail/preview (so offloaded originals are analyzed too). Progress in the sidebar activity line; pause, and pause on battery.
+- **Model manager** (`model_store.rs`): a pinned catalog (id, file, URL, size, SHA-256, license). Models are downloaded the first time a feature is enabled (not bundled: 100–400 MB) to a `.part` file, verified by size and SHA-256, then renamed; stored in the app data folder (`models/`), per computer. Settings › Analysis lists each model with its size, license link, download progress, cancel and delete. The catalog is empty until Step B adds the first models.
+- **Analysis queue** (`analysis/`): state-based like the sync engine. Each analyzer records the version it ran with in `asset_analysis (asset_id, kind, version, analyzed_at, error)` (schema v7); items whose version is missing or older are processed in batches of 16, each item in its own transaction. Errors are recorded and not retried until the version changes. Analyzers get the best local image (original, else preview, else thumbnail), so offloaded items are analyzed too. Place names run first (from the originals' GPS data).
+- **Engine:** background thread, first run 5 s after startup, then when woken (imports, merges, settings, model downloads) or every 15 minutes. Pause (setting, checked between batches) and pause on battery power (Windows `GetSystemPowerStatus`, macOS `pmset`; checked every minute) unless "Continue on battery power" is on. Status in the sidebar activity line (after backup runs) and in Settings › Analysis.
+- **ONNX Runtime** through the `ort` crate (MIT/Apache), execution providers DirectML (Windows), CoreML (macOS), CPU fallback: added with Step B, where the first model can verify it.
 
 ## 4. Step B — content search
 

@@ -27,6 +27,10 @@ pub struct Settings {
     pub autoplay_videos: bool,
     /// `system`, or a language code (`en`, `fr`).
     pub language: String,
+    /// Background analysis paused by the user.
+    pub analysis_paused: bool,
+    /// Keep analyzing on battery power (paused otherwise).
+    pub analyze_on_battery: bool,
 }
 
 impl Default for Settings {
@@ -39,6 +43,8 @@ impl Default for Settings {
             tile_size: 170,
             autoplay_videos: false,
             language: "system".into(),
+            analysis_paused: false,
+            analyze_on_battery: false,
         }
     }
 }
@@ -76,6 +82,11 @@ fn app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 pub fn default_library_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app_data_dir(app)?.join("mygallery-library"))
+}
+
+/// Downloaded AI models (per computer, not per library).
+pub fn models_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join("models"))
 }
 
 fn config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {

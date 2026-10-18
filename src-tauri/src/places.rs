@@ -19,6 +19,8 @@ use crate::{fts, media, models::TaskReport, storage};
 /// Places further than this from any known city are left unnamed.
 const MAX_DISTANCE_KM: f64 = 50.0;
 const EARTH_RADIUS_KM: f64 = 6371.0;
+/// Items written per transaction by [`locate_pending`].
+const LOCATE_CHUNK: usize = 50;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Place {
@@ -225,6 +227,20 @@ pub fn read_location(path: &Path, media_type: &str) -> Option<(f64, f64)> {
     }
 }
 
+/// Items waiting for `locate_pending`: local items whose coordinates were not
+/// read yet, and items with coordinates but no place (when names are available).
+pub fn pending_count(conn: &Connection) -> Result<u64, String> {
+    let mut sql = "SELECT COUNT(*) FROM assets
+         WHERE location_scanned = 0 AND offloaded = 0 AND deleted_at IS NULL"
+        .to_string();
+    if geocoder().is_some() {
+        sql = format!("SELECT ({sql}) + (SELECT COUNT(*) FROM assets WHERE latitude IS NOT NULL AND place_id IS NULL)");
+    }
+    conn.query_row(&sql, [], |row| row.get::<_, i64>(0))
+        .map(|count| count as u64)
+        .map_err(|e| format!("Count items to locate: {e}"))
+}
+
 /// Reads coordinates of assets imported before places were supported, then
 /// names the places of assets that have coordinates but no place yet.
 /// Offloaded originals are skipped until they are local again.
@@ -258,24 +274,35 @@ pub fn locate_pending(conn: &mut Connection, root: &Path, mut on_progress: impl 
     let total = (unscanned.len() + unnamed.len()) as u64;
     let mut report = TaskReport::default();
     let mut done = 0u64;
-    let tx = conn.transaction().map_err(|e| format!("Begin locate: {e}"))?;
-    for (asset_id, key, media_type) in unscanned {
-        let location = read_location(&storage::resolve(root, &key), &media_type);
-        set_location(&tx, asset_id, location)?;
-        if location.is_some() {
-            report.succeeded += 1;
+    // Files are read outside transactions and results written by chunks, so
+    // the library stays writable during a long backfill.
+    for chunk in unscanned.chunks(LOCATE_CHUNK) {
+        let located: Vec<(i64, Option<(f64, f64)>)> = chunk
+            .iter()
+            .map(|(asset_id, key, media_type)| (*asset_id, read_location(&storage::resolve(root, key), media_type)))
+            .collect();
+        let tx = conn.transaction().map_err(|e| format!("Begin locate: {e}"))?;
+        for (asset_id, location) in located {
+            set_location(&tx, asset_id, location)?;
+            if location.is_some() {
+                report.succeeded += 1;
+            }
+            done += 1;
+            on_progress(done, total);
         }
-        done += 1;
-        on_progress(done, total);
+        tx.commit().map_err(|e| format!("Commit locate: {e}"))?;
     }
-    for (asset_id, latitude, longitude) in unnamed {
-        if assign_place(&tx, asset_id, latitude, longitude)?.is_some() {
-            report.succeeded += 1;
+    for chunk in unnamed.chunks(LOCATE_CHUNK) {
+        let tx = conn.transaction().map_err(|e| format!("Begin locate: {e}"))?;
+        for &(asset_id, latitude, longitude) in chunk {
+            if assign_place(&tx, asset_id, latitude, longitude)?.is_some() {
+                report.succeeded += 1;
+            }
+            done += 1;
+            on_progress(done, total);
         }
-        done += 1;
-        on_progress(done, total);
+        tx.commit().map_err(|e| format!("Commit locate: {e}"))?;
     }
-    tx.commit().map_err(|e| format!("Commit locate: {e}"))?;
     Ok(report)
 }
 

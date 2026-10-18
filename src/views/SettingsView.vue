@@ -3,17 +3,27 @@ import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { ask, open } from "@tauri-apps/plugin-dialog";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, type TargetStatus } from "../api";
-import { locatePlaces, promptText, rebuildThumbnails } from "../composables/useActions";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { api, type ModelInfo, type TargetStatus } from "../api";
+import { promptText, rebuildThumbnails } from "../composables/useActions";
 import { formatDate, formatFileSize } from "../format";
 import { LOCALES } from "../i18n";
 import { refreshStorage, summary, syncStatus, targets } from "../stores/storage";
+import {
+  aiModels,
+  analysisStatus,
+  analysisTaskName,
+  cancelModelDownload,
+  deleteModel,
+  downloadModel,
+  modelProgress,
+  refreshModels,
+} from "../stores/analysis";
 import { libraryPath, mergeLibrary, moveLibrary, requireLibraryPath } from "../stores/library";
 import { MAX_TILE_SIZE, MIN_TILE_SIZE, settings, updateSettings } from "../stores/settings";
 
-type Tab = "general" | "storage" | "import" | "viewer" | "advanced";
-const tabs: Tab[] = ["general", "storage", "import", "viewer", "advanced"];
+type Tab = "general" | "storage" | "import" | "viewer" | "analysis" | "advanced";
+const tabs: Tab[] = ["general", "storage", "import", "viewer", "analysis", "advanced"];
 const { t } = useI18n();
 const route = useRoute();
 const tab = ref<Tab>(tabs.includes(route.query.tab as Tab) ? (route.query.tab as Tab) : "general");
@@ -55,13 +65,40 @@ async function rebuild() {
   });
 }
 
-async function findPlaces() {
-  busy.value = true;
+// --- Background analysis and models ----------------------------------------------
+
+const analysisLine = computed(() => {
+  const s = analysisStatus.value;
+  if (!s) return "";
+  if (s.state === "running" && s.task) return `${analysisTaskName(s.task)} ${s.done}/${s.total}`;
+  const waiting = s.pending > 0 ? t("settings.analysis.waiting", s.pending) : "";
+  if (s.state === "paused") return [t("settings.analysis.paused"), waiting].filter(Boolean).join(" · ");
+  if (s.state === "on_battery") return [t("settings.analysis.onBattery"), waiting].filter(Boolean).join(" · ");
+  if (waiting) return waiting;
+  const lastRun = s.last_run_at ? ` · ${t("settings.analysis.lastRun", { date: formatDate(s.last_run_at) })}` : "";
+  return `${t("settings.analysis.upToDate")}${lastRun}`;
+});
+
+async function analyzeNow() {
+  await api.analyzeNow();
+}
+
+async function download(model: ModelInfo) {
   try {
-    await locatePlaces();
-  } finally {
-    busy.value = false;
+    await downloadModel(model.id);
+  } catch (error) {
+    status.value = t("settings.analysis.downloadFailed", { name: model.name, error: String(error) });
   }
+}
+
+async function removeModel(model: ModelInfo) {
+  const confirmed = await ask(t("settings.analysis.deleteConfirm", { name: model.name }), {
+    title: t("settings.analysis.modelsTitle"),
+    kind: "warning",
+    okLabel: t("common.delete"),
+    cancelLabel: t("common.cancel"),
+  });
+  if (confirmed) await deleteModel(model.id);
 }
 
 // --- Storage locations --------------------------------------------------------
@@ -129,7 +166,10 @@ const backupLine = computed(() => {
   });
 });
 
-onMounted(refreshStorage);
+onMounted(() => {
+  void refreshStorage();
+  void refreshModels();
+});
 
 function revealLibrary() {
   if (libraryPath.value) void revealItemInDir(libraryPath.value);
@@ -331,17 +371,75 @@ function revealLibrary() {
       </section>
     </div>
 
+    <div v-else-if="tab === 'analysis'" class="settings-grid">
+      <section class="settings-card wide">
+        <h3>{{ $t("settings.analysis.title") }}</h3>
+        <p class="settings-subtitle">{{ $t("settings.analysis.text") }}</p>
+        <p v-if="analysisLine" class="settings-path">{{ analysisLine }}</p>
+        <progress
+          v-if="analysisStatus?.state === 'running' && analysisStatus.total > 1"
+          :value="analysisStatus.done"
+          :max="analysisStatus.total"
+        ></progress>
+        <p v-if="analysisStatus?.last_error" class="storage-error">{{ analysisStatus.last_error }}</p>
+        <label class="option">
+          <input
+            type="checkbox"
+            :checked="settings.analyze_on_battery"
+            @change="updateSettings({ analyze_on_battery: ($event.target as HTMLInputElement).checked })"
+          />
+          {{ $t("settings.analysis.onBatteryOption") }}
+        </label>
+        <div class="detail-actions">
+          <button class="ghost" @click="updateSettings({ analysis_paused: !settings.analysis_paused })">
+            {{ settings.analysis_paused ? $t("common.resume") : $t("common.pause") }}
+          </button>
+          <button class="ghost" :disabled="settings.analysis_paused" @click="analyzeNow">
+            {{ $t("settings.analysis.analyzeNow") }}
+          </button>
+        </div>
+      </section>
+      <section class="settings-card">
+        <h3>{{ $t("settings.analysis.placesTitle") }}</h3>
+        <p class="settings-subtitle">{{ $t("settings.analysis.placesText") }}</p>
+        <p class="settings-subtitle">{{ $t("settings.analysis.attribution") }}</p>
+      </section>
+      <section class="settings-card">
+        <h3>{{ $t("settings.analysis.modelsTitle") }}</h3>
+        <p class="settings-subtitle">{{ $t("settings.analysis.modelsText") }}</p>
+        <p v-if="aiModels.length === 0" class="settings-subtitle">{{ $t("settings.analysis.noModels") }}</p>
+        <div v-for="model in aiModels" :key="model.id" class="model-row">
+          <div class="model-name">
+            {{ model.name }}
+            <span class="model-meta">
+              {{ formatFileSize(model.size) }} ·
+              <a href="#" @click.prevent="openUrl(model.license_url)">{{ $t("settings.analysis.license", { license: model.license }) }}</a>
+            </span>
+          </div>
+          <progress
+            v-if="model.downloading"
+            :value="modelProgress[model.id]?.done ?? 0"
+            :max="Math.max(1, model.size)"
+          ></progress>
+          <div class="detail-actions">
+            <template v-if="model.downloading">
+              <button class="ghost" @click="cancelModelDownload(model.id)">{{ $t("common.cancel") }}</button>
+            </template>
+            <template v-else-if="model.installed">
+              <span class="storage-badge online">{{ $t("settings.analysis.installed") }}</span>
+              <button class="ghost" @click="removeModel(model)">{{ $t("common.delete") }}</button>
+            </template>
+            <button v-else class="ghost" @click="download(model)">{{ $t("settings.analysis.download") }}</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
     <div v-else class="settings-grid">
       <section class="settings-card">
         <h3>{{ $t("settings.advanced.thumbnails") }}</h3>
         <p class="settings-subtitle">{{ $t("settings.advanced.thumbnailsText") }}</p>
         <button class="ghost" :disabled="busy" @click="rebuild">{{ $t("settings.advanced.rebuild") }}</button>
-      </section>
-      <section class="settings-card">
-        <h3>{{ $t("settings.advanced.places") }}</h3>
-        <p class="settings-subtitle">{{ $t("settings.advanced.placesText") }}</p>
-        <button class="ghost" :disabled="busy" @click="findPlaces">{{ $t("settings.advanced.rebuildPlaces") }}</button>
-        <p class="settings-subtitle">{{ $t("settings.advanced.attribution") }}</p>
       </section>
     </div>
 
@@ -388,6 +486,25 @@ function revealLibrary() {
 
 progress {
   width: 100%;
+}
+
+.model-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid #e5e7eb;
+}
+
+.model-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.model-meta {
+  display: block;
+  font-weight: 400;
+  color: #6b7280;
 }
 
 .settings-field {

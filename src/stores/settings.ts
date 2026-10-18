@@ -14,6 +14,8 @@ export const settings = ref<Settings>({
   tile_size: 170,
   autoplay_videos: false,
   language: "system",
+  analysis_paused: false,
+  analyze_on_battery: false,
 });
 
 export async function loadSettings() {

@@ -21,6 +21,7 @@ import {
 import { selectedIds } from "../stores/selection";
 import { loadSettings } from "../stores/settings";
 import { activityLabel, refreshStorage, syncStatus, watchSync } from "../stores/storage";
+import { analysisLabel, analysisStatus, watchAnalysis } from "../stores/analysis";
 
 const route = useRoute();
 const router = useRouter();
@@ -128,6 +129,7 @@ onMounted(async () => {
     showNotice(t("actions.purged", purged));
   }
   void watchSync();
+  void watchAnalysis();
   if (route.name !== "import" && route.name !== "settings") {
     if (isLibraryEmpty.value) {
       await router.replace("/empty");
@@ -148,11 +150,18 @@ onMounted(async () => {
     }
   });
   void processPendingThumbnails();
-  // Coordinates of items imported before places existed; quiet, as it is automatic.
-  void api
-    .locateAssets(requireLibraryPath())
-    .then((report) => (report.succeeded > 0 ? notifyLibraryChanged() : undefined))
-    .catch((error) => console.warn("[places] locate failed", error));
+});
+
+/** Sidebar activity line: backup runs first, then analysis, then backup state. */
+const activity = computed(() => {
+  if (syncStatus.value?.running && activityLabel.value) {
+    return { label: activityLabel.value, tab: "storage", running: true, title: syncStatus.value.current ?? "" };
+  }
+  if (analysisLabel.value) {
+    return { label: analysisLabel.value, tab: "analysis", running: analysisStatus.value?.state === "running", title: "" };
+  }
+  if (activityLabel.value) return { label: activityLabel.value, tab: "storage", running: false, title: "" };
+  return null;
 });
 
 let stopMenu: (() => void) | null = null;
@@ -212,13 +221,13 @@ onBeforeUnmount(() => {
       </div>
       <div class="sidebar-footer">
         <router-link
-          v-if="activityLabel"
-          to="/settings?tab=storage"
+          v-if="activity"
+          :to="`/settings?tab=${activity.tab}`"
           class="sidebar-activity"
-          :class="{ running: syncStatus?.running }"
-          :title="syncStatus?.current ?? ''"
+          :class="{ running: activity.running }"
+          :title="activity.title"
         >
-          {{ activityLabel }}
+          {{ activity.label }}
         </router-link>
         <button class="sidebar-item" @click="openImportDialog">{{ $t("nav.importEllipsis") }}</button>
         <router-link to="/settings" class="sidebar-item" :class="{ active: isActive('/settings') }">

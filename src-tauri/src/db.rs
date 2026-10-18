@@ -11,7 +11,7 @@ use std::{collections::HashSet, fs, path::Path, time::Duration};
 use crate::{fts, media, storage};
 
 pub const DB_FILE: &str = "library.sqlite";
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 const BACKUPS_DIR: &str = "backups";
 
 /// Opens (creating if needed) the database of a library and migrates it.
@@ -88,6 +88,7 @@ fn migrate(conn: &Connection, library_root: &Path) -> Result<(), String> {
             4 => migrate_v4_organization(&tx)?,
             5 => migrate_v5_storage_targets(&tx)?,
             6 => migrate_v6_places(&tx)?,
+            7 => migrate_v7_analysis(&tx)?,
             _ => return Err(format!("Unknown schema version {next}")),
         }
         tx.execute_batch(&format!("PRAGMA user_version = {next}"))
@@ -381,6 +382,24 @@ fn migrate_v6_places(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(fts::CREATE_TABLE)
         .map_err(|e| format!("Create search index: {e}"))?;
     fts::reindex_all(conn)
+}
+
+/// Which analyzer version processed each item (background analysis queue).
+fn migrate_v7_analysis(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS asset_analysis (
+          asset_id INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          analyzed_at TEXT NOT NULL,
+          error TEXT,
+          PRIMARY KEY (asset_id, kind)
+        );
+        CREATE INDEX IF NOT EXISTS idx_asset_analysis_kind ON asset_analysis(kind, version);
+        ",
+    )
+    .map_err(|e| format!("Add analysis table: {e}"))
 }
 
 /// Random-enough identifier (hex) without an extra dependency.

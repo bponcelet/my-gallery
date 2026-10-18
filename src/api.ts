@@ -151,7 +151,36 @@ export type Settings = {
   autoplay_videos: boolean;
   /** `system`, `en` or `fr`. */
   language: string;
+  analysis_paused: boolean;
+  analyze_on_battery: boolean;
 };
+
+export type AnalysisStatus = {
+  state: "idle" | "running" | "paused" | "on_battery";
+  /** `places` or an analyzer kind. */
+  task: string | null;
+  done: number;
+  total: number;
+  /** Items waiting for analysis (while idle or paused). */
+  pending: number;
+  /** Items updated by the last run. */
+  changed: number;
+  last_run_at: string | null;
+  last_error: string | null;
+};
+
+export type ModelInfo = {
+  id: string;
+  name: string;
+  feature: string;
+  size: number;
+  license: string;
+  license_url: string;
+  installed: boolean;
+  downloading: boolean;
+};
+
+export type ModelProgress = { id: string; done: number; total: number };
 
 export type ScannedAsset = {
   source_path: string;
@@ -358,7 +387,6 @@ export const api = {
     invoke<void>("report_thumbnail_failure", { libraryPath, assetId }),
   rebuildThumbnails: (libraryPath: string) =>
     invoke<TaskReport>("rebuild_thumbnails", { libraryPath }),
-  locateAssets: (libraryPath: string) => invoke<TaskReport>("locate_assets", { libraryPath }),
   exportAssets: (libraryPath: string, assetIds: number[], options: ExportOptions) =>
     invoke<TaskReport>("export_assets", { libraryPath, assetIds, options }),
 
@@ -372,6 +400,12 @@ export const api = {
     invoke<void>("remove_storage_target", { libraryPath, targetId }),
   syncNow: () => invoke<void>("sync_now"),
   getSyncStatus: () => invoke<SyncStatus>("get_sync_status"),
+  getAnalysisStatus: () => invoke<AnalysisStatus>("get_analysis_status"),
+  analyzeNow: () => invoke<void>("analyze_now"),
+  listAiModels: () => invoke<ModelInfo[]>("list_ai_models"),
+  downloadModel: (modelId: string) => invoke<void>("download_model", { modelId }),
+  cancelModelDownload: (modelId: string) => invoke<void>("cancel_model_download", { modelId }),
+  deleteModel: (modelId: string) => invoke<void>("delete_model", { modelId }),
   storageSummary: (libraryPath: string) =>
     invoke<StorageSummary>("storage_summary", { libraryPath }),
   setOffload: (libraryPath: string, assetIds: number[], offload: boolean) =>

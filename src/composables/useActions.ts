@@ -289,12 +289,6 @@ export async function importApplePhotosLibrary(options: PhotosImportOptions) {
   }
 }
 
-/** Reads GPS coordinates not read yet and names places (Settings › Advanced). */
-export async function locatePlaces() {
-  await runTask(t("actions.tasks.places"), "places", () => api.locateAssets(requireLibraryPath()));
-  await notifyLibraryChanged();
-}
-
 export async function rebuildThumbnails() {
   await runTask(t("actions.tasks.rebuild"), "rebuild_thumbnails", () =>
     api.rebuildThumbnails(requireLibraryPath())

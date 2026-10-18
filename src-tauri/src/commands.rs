@@ -8,13 +8,16 @@ use std::{path::PathBuf, sync::atomic::Ordering};
 use tauri::{Emitter, Manager, State};
 
 use crate::{
-    albums, apple_photos,
+    albums,
+    analysis::{AnalysisEngine, AnalysisStatus},
+    apple_photos,
     assets::{self, Flag},
     config::{self, Settings},
     db,
     export::{self, ExportOptions},
     import::{self, ImportJobState, ImportState},
-    library, places,
+    library,
+    model_store::{self, ModelDownloads, ModelInfo, ModelProgress},
     models::{
         AlbumSummary, AssetNeighbors, AssetQuery, AssetSummary, AssetTile, DateAdjustment,
         Granularity, ImportCandidate, ImportOptions, ImportProgress, ImportScanResult, ImportStatus,
@@ -49,6 +52,12 @@ fn emit_task_progress(app: &tauri::AppHandle, task: &str, done: u64, total: u64)
     let _ = app.emit("task_progress", TaskProgress { task: task.into(), done, total });
 }
 
+/// New items to back up and analyze.
+fn library_items_changed(app: &tauri::AppHandle) {
+    app.state::<SyncEngine>().wake();
+    app.state::<AnalysisEngine>().wake();
+}
+
 // ---------------------------------------------------------------------------
 // Library and settings
 // ---------------------------------------------------------------------------
@@ -78,14 +87,20 @@ pub async fn set_library_path(app: tauri::AppHandle, new_path: String) -> Result
         settings.library_path = Some(storage::path_string(&moved));
         config::save(&app, &settings)?;
         let asset_count = library::open_or_create(&moved)?;
+        app.state::<AnalysisEngine>().wake();
         Ok(library_init(moved, asset_count))
     })
     .await
 }
 
 #[tauri::command]
-pub async fn merge_library(library_path: String, source_path: String) -> Result<u64, String> {
-    blocking(move || library::merge(&PathBuf::from(library_path), &PathBuf::from(source_path))).await
+pub async fn merge_library(app: tauri::AppHandle, library_path: String, source_path: String) -> Result<u64, String> {
+    blocking(move || {
+        let merged = library::merge(&PathBuf::from(library_path), &PathBuf::from(source_path))?;
+        library_items_changed(&app);
+        Ok(merged)
+    })
+    .await
 }
 
 #[tauri::command(async)]
@@ -95,7 +110,10 @@ pub fn get_settings(app: tauri::AppHandle) -> Result<Settings, String> {
 
 #[tauri::command(async)]
 pub fn update_settings(app: tauri::AppHandle, settings: Settings) -> Result<Settings, String> {
-    config::save_settings(&app, settings)
+    let saved = config::save_settings(&app, settings)?;
+    // Pause, resume or battery preference changes.
+    app.state::<AnalysisEngine>().wake();
+    Ok(saved)
 }
 
 // ---------------------------------------------------------------------------
@@ -344,8 +362,7 @@ pub fn import_selected_assets(
                 job.errors.push(error);
             }
         }
-        // Back up the new items.
-        app.state::<SyncEngine>().wake();
+        library_items_changed(&app);
     });
     Ok(import_id)
 }
@@ -401,17 +418,6 @@ pub async fn rebuild_thumbnails(app: tauri::AppHandle, library_path: String) -> 
         let root = PathBuf::from(library_path);
         thumbnails::rebuild_all(&mut db::open(&root)?, &root, |done, total| {
             emit_task_progress(&app, "rebuild_thumbnails", done, total);
-        })
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn locate_assets(app: tauri::AppHandle, library_path: String) -> Result<TaskReport, String> {
-    blocking(move || {
-        let root = PathBuf::from(library_path);
-        places::locate_pending(&mut db::open(&root)?, &root, |done, total| {
-            emit_task_progress(&app, "places", done, total);
         })
     })
     .await
@@ -540,9 +546,61 @@ pub async fn import_photos_library(
         let report = apple_photos::import(&mut db::open(&root)?, &root, &library, &options, copy_files, |done, total| {
             emit_task_progress(&app, "photos_import", done, total);
         })?;
-        // Back up the new items.
-        app.state::<SyncEngine>().wake();
+        library_items_changed(&app);
         Ok(report)
     })
     .await
+}
+
+// ---------------------------------------------------------------------------
+// Background analysis and AI models
+// ---------------------------------------------------------------------------
+
+#[tauri::command(async)]
+pub fn get_analysis_status(engine: State<'_, AnalysisEngine>) -> AnalysisStatus {
+    engine.status()
+}
+
+#[tauri::command(async)]
+pub fn analyze_now(engine: State<'_, AnalysisEngine>) {
+    engine.wake();
+}
+
+#[tauri::command(async)]
+pub fn list_ai_models(app: tauri::AppHandle, downloads: State<'_, ModelDownloads>) -> Result<Vec<ModelInfo>, String> {
+    Ok(model_store::list(&config::models_dir(&app)?, model_store::CATALOG, &downloads))
+}
+
+/// Downloads a model (progress in `model_progress` events), then lets the
+/// analysis engine use it.
+#[tauri::command]
+pub async fn download_model(app: tauri::AppHandle, model_id: String) -> Result<(), String> {
+    let spec = model_store::find(&model_id)?;
+    let dir = config::models_dir(&app)?;
+    let Some(cancel) = app.state::<ModelDownloads>().start(spec.id) else {
+        return Err(format!("{} is already downloading", spec.name));
+    };
+    let result = blocking({
+        let app = app.clone();
+        move || {
+            model_store::download(&dir, spec, &cancel, |done, total| {
+                let _ = app.emit("model_progress", ModelProgress { id: spec.id.into(), done, total });
+            })
+        }
+    })
+    .await;
+    app.state::<ModelDownloads>().finish(spec.id);
+    result?;
+    app.state::<AnalysisEngine>().wake();
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn cancel_model_download(downloads: State<'_, ModelDownloads>, model_id: String) {
+    downloads.cancel(&model_id);
+}
+
+#[tauri::command(async)]
+pub fn delete_model(app: tauri::AppHandle, model_id: String) -> Result<(), String> {
+    model_store::remove(&config::models_dir(&app)?, model_store::find(&model_id)?)
 }

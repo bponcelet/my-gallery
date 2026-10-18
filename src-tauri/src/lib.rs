@@ -1,4 +1,5 @@
 mod albums;
+mod analysis;
 mod apple_photos;
 mod assets;
 mod commands;
@@ -9,6 +10,7 @@ mod fts;
 mod import;
 mod library;
 mod media;
+mod model_store;
 mod models;
 mod places;
 mod storage;
@@ -24,8 +26,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(import::ImportState::default())
         .manage(sync::SyncEngine::default())
+        .manage(analysis::AnalysisEngine::default())
+        .manage(model_store::ModelDownloads::default())
         .setup(|app| {
             sync::start(app.handle().clone());
+            analysis::start(app.handle().clone());
             // Place names (about 150,000 cities) are preloaded in the background.
             if let Ok(dir) = app.path().resolve("resources/places", tauri::path::BaseDirectory::Resource) {
                 places::configure(dir);
@@ -74,7 +79,6 @@ pub fn run() {
             commands::report_thumbnail_failure,
             commands::rebuild_thumbnails,
             commands::export_assets,
-            commands::locate_assets,
             commands::list_storage_targets,
             commands::add_storage_target,
             commands::update_storage_target,
@@ -87,6 +91,12 @@ pub fn run() {
             commands::clear_original_cache,
             commands::scan_photos_library,
             commands::import_photos_library,
+            commands::get_analysis_status,
+            commands::analyze_now,
+            commands::list_ai_models,
+            commands::download_model,
+            commands::cancel_model_download,
+            commands::delete_model,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
