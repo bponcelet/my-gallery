@@ -177,12 +177,16 @@ pub fn import_one(
     let is_image = candidate.media_type == "image";
     let mut fallback_date = metadata.modified().ok().map(|t| DateTime::<Local>::from(t).to_rfc3339());
     let mut duration = None;
+    let mut location = None;
     let exif = if is_image {
-        media::read_exif(&original_path).unwrap_or_default()
+        let exif = media::read_exif(&original_path).unwrap_or_default();
+        location = exif.latitude.zip(exif.longitude);
+        exif
     } else {
         if let Some(video) = media::read_video_info(&original_path) {
             fallback_date = video.created_at.or(fallback_date);
             duration = video.duration;
+            location = video.location;
         }
         ExifMetadata::default()
     };
@@ -217,6 +221,8 @@ pub fn import_one(
             import_id: context.import_id,
             preview_key: derivatives.as_ref().and_then(|d| d.preview_key.clone()),
             thumb_keys: derivatives.map(|d| d.thumb_keys),
+            location,
+            location_scanned: true,
         },
     )?;
     Ok(ImportOutcome::Imported(asset_id))
@@ -254,6 +260,8 @@ pub fn import_image_bytes(conn: &mut Connection, root: &Path, bytes: &[u8]) -> R
             import_id: None,
             preview_key: derivatives.preview_key,
             thumb_keys: Some(derivatives.thumb_keys),
+            location: None,
+            location_scanned: true,
         },
     )
 }

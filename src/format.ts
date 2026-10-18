@@ -1,5 +1,6 @@
-// Display formatting for dates, sizes and durations.
+// Display formatting for dates, sizes and durations, in the active language.
 import type { Granularity } from "./api";
+import { currentLocale, t } from "./i18n";
 
 export function formatDate(value: string | null | undefined) {
   if (!value) {
@@ -9,42 +10,46 @@ export function formatDate(value: string | null | undefined) {
   if (Number.isNaN(date.getTime())) {
     return value;
   }
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+  return new Intl.DateTimeFormat(currentLocale(), { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
 /** Label of a timeline group key (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`). */
 export function formatGroupLabel(key: string, granularity: Granularity) {
   const [year, month, day] = key.split("-").map(Number);
   if (!year) {
-    return "Unknown date";
+    return t("common.unknownDate");
   }
   if (granularity === "year") {
     return String(year);
   }
   const date = new Date(year, (month || 1) - 1, day || 1);
-  if (granularity === "month") {
-    return new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(date);
-  }
-  return new Intl.DateTimeFormat(undefined, {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  }).format(date);
+  const options: Intl.DateTimeFormatOptions =
+    granularity === "month"
+      ? { month: "long", year: "numeric" }
+      : { weekday: "long", month: "long", day: "numeric", year: "numeric" };
+  const label = new Intl.DateTimeFormat(currentLocale(), options).format(date);
+  // French month and weekday names are lower case; titles start with a capital.
+  return label.charAt(0).toLocaleUpperCase(currentLocale()) + label.slice(1);
 }
 
+/** File size with localized units (e.g. "1.8 MB", "1,8 Mo"). */
 export function formatFileSize(bytes: number | null | undefined) {
   if (!bytes) {
-    return "Unknown";
+    return t("common.unknown");
   }
-  const units = ["B", "KB", "MB", "GB"];
+  const units = ["byte", "kilobyte", "megabyte", "gigabyte"] as const;
   let value = bytes;
   let unit = 0;
   while (value >= 1024 && unit < units.length - 1) {
     value /= 1024;
     unit += 1;
   }
-  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+  return new Intl.NumberFormat(currentLocale(), {
+    style: "unit",
+    unit: units[unit],
+    unitDisplay: "short",
+    maximumFractionDigits: unit === 0 ? 0 : 1,
+  }).format(value);
 }
 
 export function formatDuration(seconds: number | null | undefined) {

@@ -53,22 +53,22 @@ function onPreviewError(event: Event) {
   <div class="import-view grid-view">
     <header class="topbar">
       <div class="topbar-left">
-        <div class="breadcrumb">Import</div>
-        <div class="import-subtitle">Review and select the new photos to import.</div>
+        <div class="breadcrumb">{{ $t("importView.title") }}</div>
+        <div class="import-subtitle">{{ $t("importView.subtitle") }}</div>
         <p v-if="isScanning" class="import-progress">
-          Scanning files… {{ scanProgress > 0 ? `${scanProgress} found` : "" }}
+          {{ $t("importView.scanning") }} {{ scanProgress > 0 ? $t("importView.found", { n: scanProgress }) : "" }}
         </p>
         <p v-if="importProgressLabel" class="import-progress">{{ importProgressLabel }}</p>
       </div>
       <div class="topbar-center"></div>
       <div class="topbar-right">
-        <button class="ghost" :disabled="isImporting" @click="openImportDialog">Choose Another Folder</button>
-        <button class="ghost" :disabled="isImporting" @click="chooseApplePhotosLibrary">From Apple Photos…</button>
+        <button class="ghost" :disabled="isImporting" @click="openImportDialog">{{ $t("importView.chooseAnother") }}</button>
+        <button class="ghost" :disabled="isImporting" @click="chooseApplePhotosLibrary">{{ $t("importView.fromApplePhotos") }}</button>
         <button class="ghost" :disabled="isImporting || newAssets.length === 0" @click="importSelected(true)">
-          Import All New Items
+          {{ $t("importView.importAll") }}
         </button>
         <button class="primary" :disabled="isImporting || selectedCount === 0" @click="importSelected(false)">
-          Import Selected ({{ selectedCount }})
+          {{ $t("importView.importSelected", { n: selectedCount }) }}
         </button>
       </div>
     </header>
@@ -76,25 +76,28 @@ function onPreviewError(event: Event) {
       <div class="import-body">
         <aside class="import-sidebar">
           <div class="import-panel">
-            <div class="panel-title">Summary</div>
-            <div class="summary-row"><span>Source</span><span class="summary-source">{{ selectedSource || "None" }}</span></div>
-            <div class="summary-row"><span>Files scanned</span><span>{{ scanTotals.files_scanned }}</span></div>
-            <div class="summary-row"><span>New items</span><span>{{ scanTotals.new_assets }}</span></div>
-            <div class="summary-row"><span>Already imported</span><span>{{ scanTotals.already_imported }}</span></div>
+            <div class="panel-title">{{ $t("importView.summary") }}</div>
+            <div class="summary-row">
+              <span>{{ $t("importView.source") }}</span>
+              <span class="summary-source">{{ selectedSource || $t("importView.none") }}</span>
+            </div>
+            <div class="summary-row"><span>{{ $t("importView.filesScanned") }}</span><span>{{ scanTotals.files_scanned }}</span></div>
+            <div class="summary-row"><span>{{ $t("importView.newItems") }}</span><span>{{ scanTotals.new_assets }}</span></div>
+            <div class="summary-row"><span>{{ $t("importView.alreadyImported") }}</span><span>{{ scanTotals.already_imported }}</span></div>
           </div>
           <div class="import-panel">
-            <div class="panel-title">Options</div>
+            <div class="panel-title">{{ $t("importView.options") }}</div>
             <label class="option-field">
-              <span>Import to</span>
+              <span>{{ $t("importView.importTo") }}</span>
               <select class="detail-select" :value="options.album_id ?? ''" @change="onAlbumChange">
-                <option value="">Library only</option>
+                <option value="">{{ $t("importView.libraryOnly") }}</option>
                 <option v-for="album in albums" :key="album.id" :value="album.id">{{ album.name }}</option>
-                <option value="new">New Album…</option>
+                <option value="new">{{ $t("importView.newAlbumEllipsis") }}</option>
               </select>
             </label>
             <label class="option">
               <input v-model="options.albums_from_folders" type="checkbox" />
-              Keep folder organization (an album per folder)
+              {{ $t("importView.keepFolders") }}
             </label>
             <label class="option">
               <input
@@ -102,19 +105,19 @@ function onPreviewError(event: Event) {
                 :checked="settings.copy_files_on_import"
                 @change="updateSettings({ copy_files_on_import: ($event.target as HTMLInputElement).checked })"
               />
-              Copy items to the library
+              {{ $t("importView.copyItems") }}
             </label>
             <p v-if="!settings.copy_files_on_import" class="settings-subtitle">
-              Files stay where they are. Moving or deleting them will break the library.
+              {{ $t("importView.referenceWarning") }}
             </p>
           </div>
         </aside>
         <div class="import-content">
           <div class="import-section">
             <div class="section-header">
-              <h3>New Items ({{ newAssets.length }})</h3>
+              <h3>{{ $t("importView.newItemsHeading", { n: newAssets.length }) }}</h3>
               <button v-if="newAssets.length > 0" class="ghost" @click="toggleSelectAll">
-                {{ allNewSelected ? "Deselect All" : "Select All" }}
+                {{ allNewSelected ? $t("importView.deselectAll") : $t("importView.selectAll") }}
               </button>
             </div>
             <div class="import-grid">
@@ -150,7 +153,7 @@ function onPreviewError(event: Event) {
           </div>
           <div class="import-section muted">
             <div class="section-header">
-              <h3>Already Imported ({{ alreadyImported.length }})</h3>
+              <h3>{{ $t("importView.alreadyImportedHeading", { n: alreadyImported.length }) }}</h3>
             </div>
             <div class="import-grid">
               <div v-for="item in visibleImportedItems" :key="item.source_path" class="import-card imported">

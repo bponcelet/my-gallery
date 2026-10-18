@@ -1,6 +1,7 @@
 // Native menu bar. Items act on the global selection (grid selection or the
 // asset open in the viewer). Shortcuts without a modifier (., Delete, arrows)
 // are handled by the views instead, so they never steal keys from text fields.
+// The menu is rebuilt when the language changes (native menus do not react).
 import { watch } from "vue";
 import type { Router } from "vue-router";
 import { getName, getVersion } from "@tauri-apps/api/app";
@@ -20,6 +21,7 @@ import {
   setOffload,
   toggleFavorite,
 } from "./useActions";
+import { t } from "../i18n";
 import { selectedIds } from "../stores/selection";
 import { settings, updateSettings, zoomBy } from "../stores/settings";
 import { libraryMode, selectAllRequests, type LibraryMode } from "../stores/view";
@@ -37,43 +39,47 @@ export type MenuActions = {
   pastePhoto: () => void;
 };
 
-export async function setupMenu(router: Router, actions: MenuActions) {
+/** Builds and installs the menu bar; returns a function that stops its watchers. */
+export async function setupMenu(router: Router, actions: MenuActions): Promise<() => void> {
   const selection = () => [...selectedIds.value];
   const separator = () => PredefinedMenuItem.new({ item: "Separator" });
-  const item = (text: string, action: () => unknown, accelerator?: string, needsSelection = false) =>
-    MenuItem.new({ text, accelerator, action: () => void action(), enabled: !needsSelection }).then(
-      (menuItem) => ({ menuItem, needsSelection })
-    );
+  const selectionItem = (text: string, action: () => unknown, accelerator?: string) =>
+    MenuItem.new({ text, accelerator, action: () => void action(), enabled: false });
 
   const showLibrary = (mode: LibraryMode) => {
     libraryMode.value = mode;
     router.push("/library");
   };
-  const openSettings = () => router.push("/settings");
 
-  const selectionItems = await Promise.all([
-    item("Export…", () => openExport(selection()), "CmdOrCtrl+Shift+E", true),
-    item("Export Unmodified Original…", () => openExport(selection(), true), "CmdOrCtrl+Alt+Shift+E", true),
-    item("Show in File Manager", () => revealInFolder(selection()[0]), "CmdOrCtrl+Shift+R", true),
-    item("New Album with Selection…", async () => {
+  const exportItem = await selectionItem(t("menu.export"), () => openExport(selection()), "CmdOrCtrl+Shift+E");
+  const exportOriginalItem = await selectionItem(
+    t("menu.exportOriginal"),
+    () => openExport(selection(), true),
+    "CmdOrCtrl+Alt+Shift+E"
+  );
+  const revealItem = await selectionItem(t("menu.reveal"), () => revealInFolder(selection()[0]), "CmdOrCtrl+Shift+R");
+  const albumWithSelectionItem = await selectionItem(
+    t("menu.newAlbumWithSelection"),
+    async () => {
       const ids = selection();
       const album = await createAlbum();
       if (album) {
         await addToAlbum(album.id, ids);
         router.push(`/album/${album.id}`);
       }
-    }, "CmdOrCtrl+Alt+N", true),
-    item("Favorite / Unfavorite   .", () => toggleFavorite(selection()), undefined, true),
-    item("Rotate Clockwise", () => rotate(selection(), 1), "CmdOrCtrl+R", true),
-    item("Rotate Counterclockwise", () => rotate(selection(), -1), "CmdOrCtrl+Alt+R", true),
-    item("Hide", () => setHidden(selection(), true), "CmdOrCtrl+L", true),
-    item("Adjust Date and Time…", () => openAdjustDate(selection()), undefined, true),
-    item("Add to Album…", () => openAlbumPicker(selection()), undefined, true),
-    item("Copy Photo", actions.copyPhoto, "CmdOrCtrl+Shift+C", true),
-    item("Offload Original", () => setOffload(selection(), true), undefined, true),
-    item("Keep Original on This Computer", () => setOffload(selection(), false), undefined, true),
-  ]);
-  const [
+    },
+    "CmdOrCtrl+Alt+N"
+  );
+  const favoriteItem = await selectionItem(t("menu.favorite"), () => toggleFavorite(selection()));
+  const rotateRightItem = await selectionItem(t("menu.rotateRight"), () => rotate(selection(), 1), "CmdOrCtrl+R");
+  const rotateLeftItem = await selectionItem(t("menu.rotateLeft"), () => rotate(selection(), -1), "CmdOrCtrl+Alt+R");
+  const hideItem = await selectionItem(t("menu.hide"), () => setHidden(selection(), true), "CmdOrCtrl+L");
+  const adjustDateItem = await selectionItem(t("menu.adjustDate"), () => openAdjustDate(selection()));
+  const addToAlbumItem = await selectionItem(t("menu.addToAlbum"), () => openAlbumPicker(selection()));
+  const copyPhotoItem = await selectionItem(t("menu.copyPhoto"), actions.copyPhoto, "CmdOrCtrl+Shift+C");
+  const offloadItem = await selectionItem(t("menu.offload"), () => setOffload(selection(), true));
+  const keepLocalItem = await selectionItem(t("menu.keepLocal"), () => setOffload(selection(), false));
+  const selectionItems = [
     exportItem,
     exportOriginalItem,
     revealItem,
@@ -87,20 +93,23 @@ export async function setupMenu(router: Router, actions: MenuActions) {
     copyPhotoItem,
     offloadItem,
     keepLocalItem,
-  ] = selectionItems.map((entry) => entry.menuItem);
+  ];
 
   const settingsItem = await MenuItem.new({
-    text: "Settings…",
+    text: t("menu.settings"),
     accelerator: "CmdOrCtrl+,",
-    action: openSettings,
+    action: () => router.push("/settings"),
   });
   const appName = await getName().catch(() => "My Gallery");
   const version = await getVersion().catch(() => "");
   const about = await PredefinedMenuItem.new({
-    text: `About ${appName}`,
+    text: t("menu.about", { name: appName }),
     item: { About: { name: appName, version } },
   });
-  const quit = await PredefinedMenuItem.new({ item: "Quit", text: isMac ? `Quit ${appName}` : "Exit" });
+  const quit = await PredefinedMenuItem.new({
+    item: "Quit",
+    text: isMac ? t("menu.quit", { name: appName }) : t("menu.exit"),
+  });
 
   const submenus: Submenu[] = [];
   if (isMac) {
@@ -126,13 +135,17 @@ export async function setupMenu(router: Router, actions: MenuActions) {
 
   submenus.push(
     await Submenu.new({
-      text: "File",
+      text: t("menu.file"),
       items: [
-        await MenuItem.new({ text: "Import…", accelerator: "CmdOrCtrl+Shift+I", action: () => void actions.openImportDialog() }),
-        await MenuItem.new({ text: "Import from Photos Library…", action: () => void chooseApplePhotosLibrary() }),
+        await MenuItem.new({
+          text: t("menu.import"),
+          accelerator: "CmdOrCtrl+Shift+I",
+          action: () => void actions.openImportDialog(),
+        }),
+        await MenuItem.new({ text: t("menu.importPhotos"), action: () => void chooseApplePhotosLibrary() }),
         await separator(),
         await MenuItem.new({
-          text: "New Album…",
+          text: t("menu.newAlbum"),
           accelerator: "CmdOrCtrl+N",
           action: async () => {
             const album = await createAlbum();
@@ -151,7 +164,7 @@ export async function setupMenu(router: Router, actions: MenuActions) {
 
   submenus.push(
     await Submenu.new({
-      text: "Edit",
+      text: t("menu.edit"),
       items: [
         await PredefinedMenuItem.new({ item: "Undo" }),
         await PredefinedMenuItem.new({ item: "Redo" }),
@@ -160,7 +173,7 @@ export async function setupMenu(router: Router, actions: MenuActions) {
         await PredefinedMenuItem.new({ item: "Copy" }),
         await PredefinedMenuItem.new({ item: "Paste" }),
         await MenuItem.new({
-          text: "Select All",
+          text: t("menu.selectAll"),
           accelerator: "CmdOrCtrl+A",
           action: () => {
             if (isEditingText()) {
@@ -172,10 +185,10 @@ export async function setupMenu(router: Router, actions: MenuActions) {
         }),
         await separator(),
         copyPhotoItem,
-        await MenuItem.new({ text: "Paste Photo", accelerator: "CmdOrCtrl+Shift+V", action: actions.pastePhoto }),
+        await MenuItem.new({ text: t("menu.pastePhoto"), accelerator: "CmdOrCtrl+Shift+V", action: actions.pastePhoto }),
         await separator(),
         await MenuItem.new({
-          text: "Find",
+          text: t("menu.find"),
           accelerator: "CmdOrCtrl+F",
           action: () => document.querySelector<HTMLInputElement>("[data-search]")?.focus(),
         }),
@@ -185,7 +198,7 @@ export async function setupMenu(router: Router, actions: MenuActions) {
 
   submenus.push(
     await Submenu.new({
-      text: "Image",
+      text: t("menu.image"),
       items: [
         favoriteItem,
         rotateRightItem,
@@ -203,36 +216,36 @@ export async function setupMenu(router: Router, actions: MenuActions) {
   );
 
   const newestFirstItem = await CheckMenuItem.new({
-    text: "Newest First",
+    text: t("menu.newestFirst"),
     checked: settings.value.newest_first,
     action: () => void updateSettings({ newest_first: !settings.value.newest_first }),
   });
   const squareItem = await CheckMenuItem.new({
-    text: "Square Thumbnails",
+    text: t("menu.square"),
     checked: settings.value.square_thumbnails,
     action: () => void updateSettings({ square_thumbnails: !settings.value.square_thumbnails }),
   });
   submenus.push(
     await Submenu.new({
-      text: "View",
+      text: t("menu.view"),
       items: [
-        await MenuItem.new({ text: "Years", accelerator: "CmdOrCtrl+1", action: () => showLibrary("years") }),
-        await MenuItem.new({ text: "Months", accelerator: "CmdOrCtrl+2", action: () => showLibrary("months") }),
-        await MenuItem.new({ text: "Days", accelerator: "CmdOrCtrl+3", action: () => showLibrary("days") }),
-        await MenuItem.new({ text: "All Photos", accelerator: "CmdOrCtrl+4", action: () => showLibrary("all") }),
+        await MenuItem.new({ text: t("menu.years"), accelerator: "CmdOrCtrl+1", action: () => showLibrary("years") }),
+        await MenuItem.new({ text: t("menu.months"), accelerator: "CmdOrCtrl+2", action: () => showLibrary("months") }),
+        await MenuItem.new({ text: t("menu.days"), accelerator: "CmdOrCtrl+3", action: () => showLibrary("days") }),
+        await MenuItem.new({ text: t("menu.allPhotos"), accelerator: "CmdOrCtrl+4", action: () => showLibrary("all") }),
         await separator(),
         newestFirstItem,
         squareItem,
         await separator(),
-        await MenuItem.new({ text: "Zoom In", accelerator: "CmdOrCtrl+=", action: () => void zoomBy(30) }),
-        await MenuItem.new({ text: "Zoom Out", accelerator: "CmdOrCtrl+-", action: () => void zoomBy(-30) }),
+        await MenuItem.new({ text: t("menu.zoomIn"), accelerator: "CmdOrCtrl+=", action: () => void zoomBy(30) }),
+        await MenuItem.new({ text: t("menu.zoomOut"), accelerator: "CmdOrCtrl+-", action: () => void zoomBy(-30) }),
         await separator(),
-        await MenuItem.new({ text: "Favorites", action: () => router.push("/favorites") }),
-        await MenuItem.new({ text: "Hidden", action: () => router.push("/hidden") }),
-        await MenuItem.new({ text: "Recently Deleted", action: () => router.push("/deleted") }),
+        await MenuItem.new({ text: t("menu.favorites"), action: () => router.push("/favorites") }),
+        await MenuItem.new({ text: t("menu.hidden"), action: () => router.push("/hidden") }),
+        await MenuItem.new({ text: t("menu.recentlyDeleted"), action: () => router.push("/deleted") }),
         await separator(),
         await MenuItem.new({
-          text: "Toggle Full Screen",
+          text: t("menu.fullScreen"),
           accelerator: isMac ? "Ctrl+Cmd+F" : "F11",
           action: async () => {
             const window = getCurrentWindow();
@@ -245,7 +258,7 @@ export async function setupMenu(router: Router, actions: MenuActions) {
 
   submenus.push(
     await Submenu.new({
-      text: "Window",
+      text: t("menu.window"),
       items: [
         await PredefinedMenuItem.new({ item: "Minimize" }),
         await PredefinedMenuItem.new({ item: "Maximize" }),
@@ -257,10 +270,10 @@ export async function setupMenu(router: Router, actions: MenuActions) {
 
   submenus.push(
     await Submenu.new({
-      text: "Help",
+      text: t("menu.help"),
       items: [
         await MenuItem.new({
-          text: "Keyboard Shortcuts",
+          text: t("menu.shortcuts"),
           accelerator: "CmdOrCtrl+/",
           action: () => (dialogs.shortcuts = true),
         }),
@@ -272,20 +285,24 @@ export async function setupMenu(router: Router, actions: MenuActions) {
   const menu = await Menu.new({ items: submenus });
   await menu.setAsAppMenu();
 
-  watch(
+  const stopSelection = watch(
     selectedIds,
     (ids) => {
-      for (const entry of selectionItems) {
-        void entry.menuItem.setEnabled(ids.length > 0);
+      for (const menuItem of selectionItems) {
+        void menuItem.setEnabled(ids.length > 0);
       }
     },
     { immediate: true }
   );
-  watch(
+  const stopChecks = watch(
     () => [settings.value.newest_first, settings.value.square_thumbnails],
     ([newestFirst, square]) => {
       void newestFirstItem.setChecked(newestFirst);
       void squareItem.setChecked(square);
     }
   );
+  return () => {
+    stopSelection();
+    stopChecks();
+  };
 }

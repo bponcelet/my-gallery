@@ -69,6 +69,10 @@ export type AssetSummary = {
   offloaded: boolean;
   offload_requested: boolean;
   copies: Array<{ target_name: string; verified_at: string | null }>;
+  latitude: number | null;
+  longitude: number | null;
+  place_name: string | null;
+  country_code: string | null;
 };
 
 export type TargetStatus = {
@@ -145,6 +149,8 @@ export type Settings = {
   square_thumbnails: boolean;
   tile_size: number;
   autoplay_videos: boolean;
+  /** `system`, `en` or `fr`. */
+  language: string;
 };
 
 export type ScannedAsset = {
@@ -352,6 +358,7 @@ export const api = {
     invoke<void>("report_thumbnail_failure", { libraryPath, assetId }),
   rebuildThumbnails: (libraryPath: string) =>
     invoke<TaskReport>("rebuild_thumbnails", { libraryPath }),
+  locateAssets: (libraryPath: string) => invoke<TaskReport>("locate_assets", { libraryPath }),
   exportAssets: (libraryPath: string, assetIds: number[], options: ExportOptions) =>
     invoke<TaskReport>("export_assets", { libraryPath, assetIds, options }),
 

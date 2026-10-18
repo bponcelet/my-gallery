@@ -10,9 +10,12 @@ mod import;
 mod library;
 mod media;
 mod models;
+mod places;
 mod storage;
 mod sync;
 mod thumbnails;
+
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -23,6 +26,13 @@ pub fn run() {
         .manage(sync::SyncEngine::default())
         .setup(|app| {
             sync::start(app.handle().clone());
+            // Place names (about 150,000 cities) are preloaded in the background.
+            if let Ok(dir) = app.path().resolve("resources/places", tauri::path::BaseDirectory::Resource) {
+                places::configure(dir);
+                std::thread::spawn(|| {
+                    places::geocoder();
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -64,6 +74,7 @@ pub fn run() {
             commands::report_thumbnail_failure,
             commands::rebuild_thumbnails,
             commands::export_assets,
+            commands::locate_assets,
             commands::list_storage_targets,
             commands::add_storage_target,
             commands::update_storage_target,

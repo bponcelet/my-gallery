@@ -12,6 +12,7 @@ import {
   type ScanTotals,
 } from "../api";
 import { showNotice } from "./useActions";
+import { t } from "../i18n";
 import { isLibraryEmpty, notifyLibraryChanged, requireLibraryPath } from "../stores/library";
 
 const CHUNK_SIZE = 300;
@@ -55,7 +56,9 @@ export function useImport() {
       return "";
     }
     const done = status.files_imported + status.duplicates_skipped;
-    return status.files_scanned > 0 ? `${done} / ${status.files_scanned} processed` : "Starting...";
+    return status.files_scanned > 0
+      ? t("importView.progress", { done, total: status.files_scanned })
+      : t("importView.starting");
   });
 
   /** Renders more candidates as the user scrolls near the end. */
@@ -73,7 +76,7 @@ export function useImport() {
       return;
     }
     const libraryPath = requireLibraryPath();
-    selectedSource.value = sources.length === 1 ? sources[0] : `${sources.length} items selected`;
+    selectedSource.value = sources.length === 1 ? sources[0] : t("common.selected", { n: sources.length });
     scanTotals.value = { files_scanned: 0, already_imported: 0, new_assets: 0 };
     newAssets.value = [];
     alreadyImported.value = [];
@@ -95,7 +98,7 @@ export function useImport() {
     try {
       result = await api.scanImportSources(libraryPath, sources);
     } catch (error) {
-      showNotice(`Scan failed: ${error}`);
+      showNotice(t("actions.scanFailed", { error: String(error) }));
       return;
     } finally {
       unlisten();
@@ -139,7 +142,7 @@ export function useImport() {
     const selection = await open({
       directory: true,
       multiple: true,
-      title: "Select folders to import",
+      title: t("importView.chooseFolders"),
     });
     if (selection) {
       await scanSources(Array.isArray(selection) ? selection : [selection]);
@@ -169,9 +172,9 @@ export function useImport() {
     }
     if (status.errors.length > 0) {
       console.warn("[import] completed with errors", status.errors);
-      showNotice(`Imported ${status.files_imported} items; ${status.errors.length} could not be imported.`);
+      showNotice(t("actions.importedWithErrors", { n: status.files_imported, errors: status.errors.length }));
     } else {
-      showNotice(`Imported ${status.files_imported} items.`);
+      showNotice(t("actions.imported", status.files_imported));
     }
     await notifyLibraryChanged();
     await router.replace(isLibraryEmpty.value ? "/empty" : "/library");

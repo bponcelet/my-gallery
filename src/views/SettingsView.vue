@@ -1,25 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
+import { useI18n } from "vue-i18n";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type TargetStatus } from "../api";
-import { promptText, rebuildThumbnails } from "../composables/useActions";
+import { locatePlaces, promptText, rebuildThumbnails } from "../composables/useActions";
 import { formatDate, formatFileSize } from "../format";
+import { LOCALES } from "../i18n";
 import { refreshStorage, summary, syncStatus, targets } from "../stores/storage";
 import { libraryPath, mergeLibrary, moveLibrary, requireLibraryPath } from "../stores/library";
 import { MAX_TILE_SIZE, MIN_TILE_SIZE, settings, updateSettings } from "../stores/settings";
 
 type Tab = "general" | "storage" | "import" | "viewer" | "advanced";
-const tabs: Array<{ id: Tab; label: string }> = [
-  { id: "general", label: "General" },
-  { id: "storage", label: "Storage" },
-  { id: "import", label: "Import" },
-  { id: "viewer", label: "Viewing" },
-  { id: "advanced", label: "Advanced" },
-];
+const tabs: Tab[] = ["general", "storage", "import", "viewer", "advanced"];
+const { t } = useI18n();
 const route = useRoute();
-const tab = ref<Tab>(tabs.some((t) => t.id === route.query.tab) ? (route.query.tab as Tab) : "general");
+const tab = ref<Tab>(tabs.includes(route.query.tab as Tab) ? (route.query.tab as Tab) : "general");
 const status = ref("");
 const busy = ref(false);
 
@@ -36,22 +33,35 @@ async function withStatus(running: string, task: () => Promise<string>) {
 }
 
 async function chooseLibraryLocation() {
-  const selection = await open({ directory: true, multiple: false, title: "Select a library location" });
+  const selection = await open({ directory: true, multiple: false, title: t("settings.location.pick") });
   if (!selection || Array.isArray(selection)) return;
-  await withStatus("Moving library…", async () => `Library moved to ${await moveLibrary(selection)}.`);
+  await withStatus(t("settings.location.moving"), async () =>
+    t("settings.location.moved", { path: await moveLibrary(selection) })
+  );
 }
 
 async function mergeLibraryFrom() {
-  const selection = await open({ directory: true, multiple: false, title: "Select a library to merge" });
+  const selection = await open({ directory: true, multiple: false, title: t("settings.merge.pick") });
   if (!selection || Array.isArray(selection)) return;
-  await withStatus("Merging libraries…", async () => `Merged ${await mergeLibrary(selection)} new items.`);
+  await withStatus(t("settings.merge.running"), async () =>
+    t("settings.merge.done", { n: await mergeLibrary(selection) })
+  );
 }
 
 async function rebuild() {
-  await withStatus("Rebuilding thumbnails…", async () => {
+  await withStatus(t("settings.advanced.rebuilding"), async () => {
     await rebuildThumbnails();
-    return "Thumbnails rebuilt.";
+    return t("settings.advanced.rebuilt");
   });
+}
+
+async function findPlaces() {
+  busy.value = true;
+  try {
+    await locatePlaces();
+  } finally {
+    busy.value = false;
+  }
 }
 
 // --- Storage locations --------------------------------------------------------
@@ -59,12 +69,12 @@ async function rebuild() {
 const newTargetName = ref("NAS");
 
 async function addTarget() {
-  const location = await open({ directory: true, multiple: false, title: "Choose the backup folder (NAS share or drive)" });
+  const location = await open({ directory: true, multiple: false, title: t("settings.storage.pickFolder") });
   if (!location || Array.isArray(location)) return;
-  await withStatus("Adding storage location…", async () => {
+  await withStatus(t("settings.storage.adding"), async () => {
     await api.addStorageTarget(requireLibraryPath(), newTargetName.value, location);
     await refreshStorage();
-    return "Storage location added. Backup has started.";
+    return t("settings.storage.added");
   });
 }
 
@@ -74,7 +84,7 @@ async function toggleTarget(target: TargetStatus) {
 }
 
 async function renameTarget(target: TargetStatus) {
-  const name = await promptText("Rename Storage Location", target.name, "Rename");
+  const name = await promptText(t("settings.storage.renameTitle"), target.name, t("common.rename"));
   if (name) {
     await api.updateStorageTarget(requireLibraryPath(), target.id, { name });
     await refreshStorage();
@@ -82,34 +92,41 @@ async function renameTarget(target: TargetStatus) {
 }
 
 async function removeTarget(target: TargetStatus) {
-  const confirmed = await ask(
-    `Stop using “${target.name}”? Files already copied there are left in place.`,
-    { title: "Remove Storage Location", kind: "warning", okLabel: "Remove", cancelLabel: "Cancel" }
-  );
+  const confirmed = await ask(t("settings.storage.removeConfirm", { name: target.name }), {
+    title: t("settings.storage.removeTitle"),
+    kind: "warning",
+    okLabel: t("common.remove"),
+    cancelLabel: t("common.cancel"),
+  });
   if (!confirmed) return;
-  await withStatus("Removing storage location…", async () => {
+  await withStatus(t("settings.storage.removing"), async () => {
     await api.removeStorageTarget(requireLibraryPath(), target.id);
     await refreshStorage();
-    return `“${target.name}” removed.`;
+    return t("settings.storage.removed", { name: target.name });
   });
 }
 
 async function syncNow() {
   await api.syncNow();
-  status.value = "Backup started.";
+  status.value = t("settings.storage.backupStarted");
 }
 
 async function clearCache() {
-  await withStatus("Clearing downloaded originals…", async () => {
+  await withStatus(t("settings.storage.clearingCache"), async () => {
     await api.clearOriginalCache(requireLibraryPath());
-    return "Downloaded originals cleared.";
+    return t("settings.storage.cacheCleared");
   });
 }
 
 const backupLine = computed(() => {
   const s = summary.value;
   if (!s) return "";
-  return `${s.backed_up} of ${s.assets} items backed up · ${s.offloaded} offloaded · ${formatFileSize(s.local_bytes)} of originals on this computer`;
+  return t("settings.storage.summary", {
+    backedUp: s.backed_up,
+    total: s.assets,
+    offloaded: s.offloaded,
+    size: formatFileSize(s.local_bytes),
+  });
 });
 
 onMounted(refreshStorage);
@@ -123,16 +140,16 @@ function revealLibrary() {
   <div class="library-view">
     <header class="topbar">
       <div class="topbar-left">
-        <div class="breadcrumb">Settings</div>
+        <div class="breadcrumb">{{ $t("settings.title") }}</div>
         <div class="view-toggle">
           <button
             v-for="entry in tabs"
-            :key="entry.id"
+            :key="entry"
             class="pill"
-            :class="{ active: tab === entry.id }"
-            @click="tab = entry.id"
+            :class="{ active: tab === entry }"
+            @click="tab = entry"
           >
-            {{ entry.label }}
+            {{ $t(`settings.tabs.${entry}`) }}
           </button>
         </div>
       </div>
@@ -142,35 +159,45 @@ function revealLibrary() {
 
     <div v-if="tab === 'general'" class="settings-grid">
       <section class="settings-card">
-        <h3>Library location</h3>
-        <div class="settings-path">{{ libraryPath || "Not set" }}</div>
-        <p class="settings-subtitle">
-          Moving the library to another folder, external drive or NAS share copies every file, then removes the old location.
-        </p>
+        <h3>{{ $t("settings.language.title") }}</h3>
+        <label class="settings-field">
+          <span>{{ $t("settings.language.label") }}</span>
+          <select
+            class="detail-select"
+            :value="settings.language"
+            @change="updateSettings({ language: ($event.target as HTMLSelectElement).value })"
+          >
+            <option value="system">{{ $t("settings.language.system") }}</option>
+            <option v-for="locale in LOCALES" :key="locale.id" :value="locale.id">{{ locale.name }}</option>
+          </select>
+        </label>
+      </section>
+      <section class="settings-card">
+        <h3>{{ $t("settings.location.title") }}</h3>
+        <div class="settings-path">{{ libraryPath || $t("common.notSet") }}</div>
+        <p class="settings-subtitle">{{ $t("settings.location.text") }}</p>
         <div class="detail-actions">
-          <button class="primary" :disabled="busy" @click="chooseLibraryLocation">Change Location…</button>
-          <button class="ghost" @click="revealLibrary">Show in File Manager</button>
+          <button class="primary" :disabled="busy" @click="chooseLibraryLocation">{{ $t("settings.location.change") }}</button>
+          <button class="ghost" @click="revealLibrary">{{ $t("common.showInFileManager") }}</button>
         </div>
       </section>
       <section class="settings-card">
-        <h3>Merge another library</h3>
-        <p class="settings-subtitle">Imports the photos of another My Gallery library. Duplicates are skipped.</p>
-        <button class="ghost" :disabled="busy" @click="mergeLibraryFrom">Merge Library…</button>
+        <h3>{{ $t("settings.merge.title") }}</h3>
+        <p class="settings-subtitle">{{ $t("settings.merge.text") }}</p>
+        <button class="ghost" :disabled="busy" @click="mergeLibraryFrom">{{ $t("settings.merge.button") }}</button>
       </section>
       <section class="settings-card">
-        <h3>Recently Deleted</h3>
+        <h3>{{ $t("settings.deleted.title") }}</h3>
         <label class="settings-field">
-          <span>Keep deleted items for</span>
+          <span>{{ $t("settings.deleted.keepFor") }}</span>
           <select
             class="detail-select"
             :value="settings.deleted_retention_days"
             @change="updateSettings({ deleted_retention_days: Number(($event.target as HTMLSelectElement).value) })"
           >
-            <option :value="7">7 days</option>
-            <option :value="14">14 days</option>
-            <option :value="30">30 days</option>
-            <option :value="60">60 days</option>
-            <option :value="90">90 days</option>
+            <option v-for="days in [7, 14, 30, 60, 90]" :key="days" :value="days">
+              {{ $t("settings.deleted.days", { n: days }) }}
+            </option>
           </select>
         </label>
       </section>
@@ -178,23 +205,20 @@ function revealLibrary() {
 
     <div v-else-if="tab === 'storage'" class="settings-grid">
       <section class="settings-card wide">
-        <h3>Backup and offload</h3>
-        <p class="settings-subtitle">
-          Every photo and video is copied to each storage location and checked with its SHA-256 checksum. Originals stay on
-          this computer unless you choose “Offload Original”: they are then removed locally only once a verified copy is
-          reachable, and a preview is kept for viewing.
-        </p>
+        <h3>{{ $t("settings.storage.title") }}</h3>
+        <p class="settings-subtitle">{{ $t("settings.storage.text") }}</p>
         <p v-if="backupLine" class="settings-path">{{ backupLine }}</p>
         <p v-if="syncStatus?.running" class="settings-subtitle">
-          {{ syncStatus.phase }} {{ syncStatus.done }}/{{ syncStatus.total }}
+          {{ syncStatus.phase && syncStatus.phase !== "idle" ? $t(`storage.phases.${syncStatus.phase}`) : "" }}
+          {{ syncStatus.done }}/{{ syncStatus.total }}
           <template v-if="syncStatus.current"> · {{ syncStatus.current }}</template>
         </p>
         <div v-if="syncStatus?.last_errors.length" class="storage-errors">
           <div v-for="error in syncStatus.last_errors.slice(0, 5)" :key="error">{{ error }}</div>
         </div>
         <div class="detail-actions">
-          <button class="primary" :disabled="targets.length === 0" @click="syncNow">Back Up Now</button>
-          <button class="ghost" @click="clearCache">Clear Downloaded Originals</button>
+          <button class="primary" :disabled="targets.length === 0" @click="syncNow">{{ $t("settings.storage.backUpNow") }}</button>
+          <button class="ghost" @click="clearCache">{{ $t("settings.storage.clearCache") }}</button>
         </div>
       </section>
 
@@ -202,81 +226,77 @@ function revealLibrary() {
         <h3>
           {{ target.name }}
           <span class="storage-badge" :class="target.online ? (target.enabled ? 'online' : 'paused') : 'offline'">
-            {{ !target.enabled ? "Paused" : target.online ? "Online" : "Offline" }}
+            {{
+              !target.enabled
+                ? $t("settings.storage.paused")
+                : target.online
+                  ? $t("settings.storage.online")
+                  : $t("settings.storage.offline")
+            }}
           </span>
         </h3>
         <div class="settings-path">{{ target.location }}</div>
         <progress :value="target.verified" :max="Math.max(1, target.total)"></progress>
         <p class="settings-subtitle">
-          {{ target.verified }} of {{ target.total }} items backed up
-          <template v-if="target.last_sync_at"> · last backup {{ formatDate(target.last_sync_at) }}</template>
+          {{ $t("settings.storage.progress", { verified: target.verified, total: target.total }) }}
+          <template v-if="target.last_sync_at">
+            · {{ $t("settings.storage.lastBackup", { date: formatDate(target.last_sync_at) }) }}
+          </template>
         </p>
         <p v-if="!target.online && target.offline_reason" class="storage-error">{{ target.offline_reason }}</p>
         <p v-else-if="target.last_error" class="storage-error">{{ target.last_error }}</p>
         <div class="detail-actions">
-          <button class="ghost" @click="toggleTarget(target)">{{ target.enabled ? "Pause" : "Resume" }}</button>
-          <button class="ghost" @click="renameTarget(target)">Rename</button>
-          <button class="ghost" @click="removeTarget(target)">Remove</button>
+          <button class="ghost" @click="toggleTarget(target)">
+            {{ target.enabled ? $t("common.pause") : $t("common.resume") }}
+          </button>
+          <button class="ghost" @click="renameTarget(target)">{{ $t("common.rename") }}</button>
+          <button class="ghost" @click="removeTarget(target)">{{ $t("common.remove") }}</button>
         </div>
       </section>
 
       <section class="settings-card">
-        <h3>Add a storage location</h3>
+        <h3>{{ $t("settings.storage.addTitle") }}</h3>
         <label class="settings-field">
-          <span>Name</span>
+          <span>{{ $t("settings.storage.name") }}</span>
           <input v-model="newTargetName" class="detail-select" placeholder="NAS" />
         </label>
-        <button class="primary" :disabled="busy || !newTargetName.trim()" @click="addTarget">Choose Folder…</button>
-        <p class="settings-subtitle">
-          <strong>Synology NAS:</strong> in DSM, create a shared folder (for example <code>MyGallery</code>) under
-          Control Panel › Shared Folder and check that SMB is enabled under File Services. On Windows, type
-          <code>\\&lt;nas-name&gt;\MyGallery</code> in the address bar of the folder dialog (or pick a mapped
-          drive). On a Mac, connect with Finder › Go › Connect to Server (<code>smb://&lt;nas-name&gt;/MyGallery</code>),
-          then choose <code>/Volumes/MyGallery</code>.
-        </p>
-        <p class="settings-subtitle">
-          External drives work the same way. When a location is unplugged or the NAS is off, backups wait and nothing is
-          offloaded.
-        </p>
+        <button class="primary" :disabled="busy || !newTargetName.trim()" @click="addTarget">
+          {{ $t("settings.storage.chooseFolder") }}
+        </button>
+        <p class="settings-subtitle">{{ $t("settings.storage.nasHelp") }}</p>
+        <p class="settings-subtitle">{{ $t("settings.storage.drivesHelp") }}</p>
       </section>
     </div>
 
     <div v-else-if="tab === 'import'" class="settings-grid">
       <section class="settings-card">
-        <h3>Importing</h3>
+        <h3>{{ $t("settings.importing.title") }}</h3>
         <label class="option">
           <input
             type="checkbox"
             :checked="settings.copy_files_on_import"
             @change="updateSettings({ copy_files_on_import: ($event.target as HTMLInputElement).checked })"
           />
-          Copy items to the library
+          {{ $t("settings.importing.copy") }}
         </label>
-        <p class="settings-subtitle">
-          When unchecked, imported files are referenced where they are (like Photos with “Copy items to the Photos library” off).
-          Thumbnails are still stored in the library.
-        </p>
+        <p class="settings-subtitle">{{ $t("settings.importing.copyHelp") }}</p>
       </section>
       <section class="settings-card">
-        <h3>Supported formats</h3>
-        <p class="settings-subtitle">
-          JPEG, PNG, GIF, WebP, TIFF, BMP, HEIC/HEIF, AVIF, camera RAW (CR2, CR3, NEF, ARW, DNG, ORF, RW2, RAF…) and
-          video (MP4, MOV, M4V, MKV, WebM, AVI…). HEIC and RAW use the codecs of the operating system; on Windows install
-          the HEIF/HEVC and Raw Image extensions from the Microsoft Store if they are missing.
-        </p>
+        <h3>{{ $t("settings.importing.formatsTitle") }}</h3>
+        <p class="settings-subtitle">{{ $t("settings.importing.formats") }}</p>
       </section>
     </div>
 
     <div v-else-if="tab === 'viewer'" class="settings-grid">
       <section class="settings-card">
-        <h3>Grid</h3>
+        <h3>{{ $t("settings.viewer.grid") }}</h3>
         <label class="option">
           <input
             type="checkbox"
             :checked="settings.square_thumbnails"
             @change="updateSettings({ square_thumbnails: ($event.target as HTMLInputElement).checked })"
           />
-          Square thumbnails (crop to fill)
+          {{ $t("settings.viewer.square") }}
         </label>
         <label class="option">
           <input
@@ -284,10 +304,10 @@ function revealLibrary() {
             :checked="settings.newest_first"
             @change="updateSettings({ newest_first: ($event.target as HTMLInputElement).checked })"
           />
-          Show newest items first
+          {{ $t("settings.viewer.newestFirst") }}
         </label>
         <label class="settings-field">
-          <span>Thumbnail size</span>
+          <span>{{ $t("settings.viewer.thumbnailSize") }}</span>
           <input
             type="range"
             :min="MIN_TILE_SIZE"
@@ -299,25 +319,29 @@ function revealLibrary() {
         </label>
       </section>
       <section class="settings-card">
-        <h3>Videos</h3>
+        <h3>{{ $t("settings.viewer.videos") }}</h3>
         <label class="option">
           <input
             type="checkbox"
             :checked="settings.autoplay_videos"
             @change="updateSettings({ autoplay_videos: ($event.target as HTMLInputElement).checked })"
           />
-          Play videos automatically in the viewer
+          {{ $t("settings.viewer.autoplay") }}
         </label>
       </section>
     </div>
 
     <div v-else class="settings-grid">
       <section class="settings-card">
-        <h3>Thumbnails</h3>
-        <p class="settings-subtitle">
-          Regenerates every thumbnail and preview from the originals, and retries videos that failed. Can take a while for large libraries.
-        </p>
-        <button class="ghost" :disabled="busy" @click="rebuild">Rebuild Thumbnails</button>
+        <h3>{{ $t("settings.advanced.thumbnails") }}</h3>
+        <p class="settings-subtitle">{{ $t("settings.advanced.thumbnailsText") }}</p>
+        <button class="ghost" :disabled="busy" @click="rebuild">{{ $t("settings.advanced.rebuild") }}</button>
+      </section>
+      <section class="settings-card">
+        <h3>{{ $t("settings.advanced.places") }}</h3>
+        <p class="settings-subtitle">{{ $t("settings.advanced.placesText") }}</p>
+        <button class="ghost" :disabled="busy" @click="findPlaces">{{ $t("settings.advanced.rebuildPlaces") }}</button>
+        <p class="settings-subtitle">{{ $t("settings.advanced.attribution") }}</p>
       </section>
     </div>
 

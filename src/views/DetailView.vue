@@ -11,6 +11,7 @@ import {
   setHidden,
   toggleFavorite,
 } from "../composables/useActions";
+import { t } from "../i18n";
 import { libraryPath, libraryVersion } from "../stores/library";
 import { browseQuery, browseReturnPath, setSelection } from "../stores/selection";
 import { settings } from "../stores/settings";
@@ -73,7 +74,9 @@ async function prepareVideo(loaded: AssetSummary | null) {
 
 const heading = computed(() => asset.value?.title || asset.value?.file_name || "");
 const position = computed(() =>
-  neighbors.value.index !== null && total.value ? `${neighbors.value.index + 1} of ${total.value}` : ""
+  neighbors.value.index !== null && total.value
+    ? t("detail.position", { index: neighbors.value.index + 1, total: total.value })
+    : ""
 );
 
 /** Rotation is applied on display; sideways images swap the fit box. */
@@ -164,32 +167,36 @@ onBeforeUnmount(() => {
   <div class="detail-view grid-view">
     <header class="topbar">
       <div class="topbar-left">
-        <button class="ghost" @click="goBack">‹ Back</button>
+        <button class="ghost" @click="goBack">{{ $t("common.back") }}</button>
       </div>
       <div class="topbar-center detail-heading">
         <strong>{{ heading }}</strong>
         <span v-if="position">{{ position }}</span>
       </div>
       <div class="topbar-right">
-        <button class="ghost icon" :disabled="neighbors.previous === null" title="Previous (←)" @click="goTo(neighbors.previous)">‹</button>
-        <button class="ghost icon" :disabled="neighbors.next === null" title="Next (→)" @click="goTo(neighbors.next)">›</button>
+        <button class="ghost icon" :disabled="neighbors.previous === null" :title="$t('common.previous')" @click="goTo(neighbors.previous)">‹</button>
+        <button class="ghost icon" :disabled="neighbors.next === null" :title="$t('common.next')" @click="goTo(neighbors.next)">›</button>
         <template v-if="asset && !isDeleted">
           <button
             class="ghost icon"
             :class="{ favorite: asset.favorite }"
-            :title="asset.favorite ? 'Unfavorite (.)' : 'Favorite (.)'"
+            :title="asset.favorite ? $t('detail.unfavorite') : $t('photos.favoriteShortcut')"
             @click="toggleFavorite([asset.id])"
           >
             ♥
           </button>
-          <button class="ghost icon" title="Rotate Counterclockwise" @click="rotate([asset.id], -1)">⟲</button>
-          <button class="ghost icon" title="Rotate Clockwise" @click="rotate([asset.id], 1)">⟳</button>
-          <button class="ghost" @click="openExport([asset.id])">Export</button>
-          <button v-if="asset.hidden" class="ghost" @click="removeCurrent((ids) => setHidden(ids, false))">Unhide</button>
-          <button class="ghost" @click="removeCurrent(deleteAssets)">Delete</button>
+          <button class="ghost icon" :title="$t('photos.rotateLeft')" @click="rotate([asset.id], -1)">⟲</button>
+          <button class="ghost icon" :title="$t('photos.rotateRight')" @click="rotate([asset.id], 1)">⟳</button>
+          <button class="ghost" @click="openExport([asset.id])">{{ $t("common.export") }}</button>
+          <button v-if="asset.hidden" class="ghost" @click="removeCurrent((ids) => setHidden(ids, false))">
+            {{ $t("common.unhide") }}
+          </button>
+          <button class="ghost" @click="removeCurrent(deleteAssets)">{{ $t("common.delete") }}</button>
         </template>
-        <button v-else-if="asset" class="primary" @click="removeCurrent(restoreAssets)">Restore</button>
-        <button class="ghost" :class="{ active: showInfo }" title="Info (Ctrl/⌘ I)" @click="showInfo = !showInfo">Info</button>
+        <button v-else-if="asset" class="primary" @click="removeCurrent(restoreAssets)">{{ $t("common.restore") }}</button>
+        <button class="ghost" :class="{ active: showInfo }" :title="$t('common.infoShortcut')" @click="showInfo = !showInfo">
+          {{ $t("common.info") }}
+        </button>
       </div>
     </header>
 
@@ -198,7 +205,7 @@ onBeforeUnmount(() => {
         <template v-if="asset">
           <div v-if="mediaError" class="detail-unsupported">{{ mediaError }}</div>
           <div v-else-if="asset.media_type === 'video' && !videoSrc" class="detail-unsupported">
-            Fetching the original…
+            {{ $t("detail.fetching") }}
           </div>
           <video
             v-else-if="asset.media_type === 'video'"
@@ -218,10 +225,10 @@ onBeforeUnmount(() => {
             @error="previewFailed = true"
           />
           <div v-if="previewFailed" class="detail-unsupported">
-            This file cannot be previewed on this computer.
+            {{ $t("detail.cannotPreview") }}
           </div>
         </template>
-        <div v-else-if="!isLoading" class="detail-unsupported">Asset not found.</div>
+        <div v-else-if="!isLoading" class="detail-unsupported">{{ $t("detail.notFound") }}</div>
       </div>
       <InfoPanel v-if="showInfo && asset" :asset="asset" />
     </div>

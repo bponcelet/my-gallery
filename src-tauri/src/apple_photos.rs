@@ -49,6 +49,8 @@ pub struct PhotosAsset {
     pub albums: Vec<String>,
     /// False when the original is not on disk (iCloud "Optimize Mac Storage").
     pub available: bool,
+    /// Location from Photos (includes locations set or corrected in Photos).
+    pub location: Option<(f64, f64)>,
 }
 
 #[derive(Debug, Default)]
@@ -280,7 +282,7 @@ fn read_catalog(library: &Path, conn: &Connection) -> Result<Vec<PhotosAsset>, S
     let aa = |column: &str| optional_column(&attribute_columns, "aa", column);
     let sql = format!(
         "SELECT a.Z_PK, {dir}, a.ZFILENAME, {created}, {favorite}, {hidden}, {trashed}, {kind},
-                {attributes_pk}, {original_name}, {title}, {offset}, {caption}
+                {attributes_pk}, {original_name}, {title}, {offset}, {caption}, {latitude}, {longitude}
          FROM {asset_table} a
          {attributes_join}
          {description_join}",
@@ -290,6 +292,8 @@ fn read_catalog(library: &Path, conn: &Connection) -> Result<Vec<PhotosAsset>, S
         hidden = a("ZHIDDEN"),
         trashed = a("ZTRASHEDSTATE"),
         kind = a("ZKIND"),
+        latitude = a("ZLATITUDE"),
+        longitude = a("ZLONGITUDE"),
         attributes_pk = if has_attributes { "aa.Z_PK" } else { "NULL" },
         original_name = aa("ZORIGINALFILENAME"),
         title = aa("ZTITLE"),
@@ -396,11 +400,19 @@ fn read_catalog(library: &Path, conn: &Connection) -> Result<Vec<PhotosAsset>, S
             caption: text(12)?,
             keywords: attributes_pk.and_then(|pk| keywords.remove(&pk)).unwrap_or_default(),
             albums: asset_albums.remove(&pk).unwrap_or_default(),
+            location: valid_location(row.get(13).map_err(read)?, row.get(14).map_err(read)?),
             file_name,
             path,
         });
     }
     Ok(result)
+}
+
+/// Photos stores -180 when the location is unknown.
+fn valid_location(latitude: Option<f64>, longitude: Option<f64>) -> Option<(f64, f64)> {
+    let (latitude, longitude) = latitude.zip(longitude)?;
+    let valid = latitude.abs() <= 90.0 && longitude.abs() <= 180.0 && !(latitude == 0.0 && longitude == 0.0);
+    valid.then_some((latitude, longitude))
 }
 
 /// True when both names have the same file format (`JPG` and `jpeg` match).
@@ -469,6 +481,9 @@ fn apply_metadata(conn: &mut Connection, asset_id: i64, asset: &PhotosAsset, is_
         }
         if asset.hidden {
             assets::set_flag(conn, &[asset_id], assets::Flag::Hidden, true)?;
+        }
+        if asset.location.is_some() {
+            crate::places::set_location(conn, asset_id, asset.location)?;
         }
     }
     if asset.favorite {

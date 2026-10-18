@@ -44,7 +44,7 @@ watch(
       <div v-else class="timeline-card-empty"></div>
       <div class="timeline-card-caption">
         <strong>{{ formatGroupLabel(group.key, granularity) }}</strong>
-        <span>{{ group.count }} item{{ group.count === 1 ? "" : "s" }}</span>
+        <span>{{ $t("timeline.items", group.count) }}</span>
       </div>
     </button>
   </div>

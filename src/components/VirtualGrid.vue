@@ -8,6 +8,7 @@ export type GridSection = { start: number; count: number; label: string };
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { fileSrc, type AssetTile } from "../api";
+import { t } from "../i18n";
 
 const props = withDefaults(
   defineProps<{
@@ -257,13 +258,13 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 function placeholderLabel(tile: AssetTile) {
-  if (tile.media_type === "video") return "Video";
+  if (tile.media_type === "video") return t("grid.video");
   const ext = tile.file_name.split(".").pop();
-  return ext && ext !== tile.file_name ? ext.toUpperCase() : "Photo";
+  return ext && ext !== tile.file_name ? ext.toUpperCase() : t("grid.photo");
 }
 
 function formatDuration(seconds: number | null) {
-  if (seconds === null || !Number.isFinite(seconds)) return "Video";
+  if (seconds === null || !Number.isFinite(seconds)) return t("grid.video");
   const total = Math.round(seconds);
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
@@ -342,8 +343,8 @@ defineExpose({ focus: () => scroller.value?.focus(), scrollIndexIntoView });
             <div v-else class="vgrid-placeholder" :title="cell.tile.file_name">
               {{ placeholderLabel(cell.tile) }}
             </div>
-            <span v-if="cell.tile.favorite" class="vgrid-favorite" title="Favorite">♥</span>
-            <span v-if="cell.tile.offloaded" class="vgrid-cloud" title="Original offloaded to a storage location">☁</span>
+            <span v-if="cell.tile.favorite" class="vgrid-favorite" :title="$t('grid.favorite')">♥</span>
+            <span v-if="cell.tile.offloaded" class="vgrid-cloud" :title="$t('grid.offloaded')">☁</span>
             <span v-if="cell.tile.media_type === 'video'" class="vgrid-badge">
               {{ formatDuration(cell.tile.duration) }}
             </span>

@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension};
 
 pub const CREATE_TABLE: &str = "
     CREATE VIRTUAL TABLE IF NOT EXISTS assets_fts USING fts5(
-      file_name, title, caption, keywords, camera, dates,
+      file_name, title, caption, keywords, camera, dates, places,
       tokenize = 'unicode61 remove_diacritics 2'
     );";
 
@@ -28,7 +28,9 @@ pub fn reindex(conn: &Connection, asset_id: i64) -> Result<(), String> {
                     TRIM(COALESCE(a.camera_make, '') || ' ' || COALESCE(a.camera_model, '') || ' ' || COALESCE(a.lens_model, '')),
                     a.captured_at,
                     (SELECT group_concat(k.name, ' ') FROM asset_keywords ak
-                       JOIN keywords k ON k.id = ak.keyword_id WHERE ak.asset_id = a.id)
+                       JOIN keywords k ON k.id = ak.keyword_id WHERE ak.asset_id = a.id),
+                    (SELECT p.name || ' ' || p.country_code || ' ' || COALESCE(p.country_names, '')
+                       FROM places p WHERE p.id = a.place_id)
              FROM assets a WHERE a.id = ?1",
             [asset_id],
             |row| {
@@ -39,17 +41,18 @@ pub fn reindex(conn: &Connection, asset_id: i64) -> Result<(), String> {
                     row.get::<_, String>(3)?,
                     row.get::<_, Option<String>>(4)?,
                     row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
                 ))
             },
         )
         .optional()
         .map_err(|e| format!("Read searchable fields: {e}"))?;
-    let Some((file_name, title, caption, camera, captured_at, keywords)) = row else {
+    let Some((file_name, title, caption, camera, captured_at, keywords, places)) = row else {
         return Ok(());
     };
     conn.prepare_cached(
-        "INSERT INTO assets_fts (rowid, file_name, title, caption, keywords, camera, dates)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO assets_fts (rowid, file_name, title, caption, keywords, camera, dates, places)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
     )
     .and_then(|mut stmt| {
         stmt.execute(rusqlite::params![
@@ -60,6 +63,7 @@ pub fn reindex(conn: &Connection, asset_id: i64) -> Result<(), String> {
             keywords.unwrap_or_default(),
             camera,
             date_words(captured_at.as_deref()),
+            places.unwrap_or_default(),
         ])
     })
     .map_err(|e| format!("Index asset {asset_id}: {e}"))?;

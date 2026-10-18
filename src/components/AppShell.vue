@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { useI18n } from "vue-i18n";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import AppDialogs from "./AppDialogs.vue";
@@ -23,36 +24,37 @@ import { activityLabel, refreshStorage, syncStatus, watchSync } from "../stores/
 
 const route = useRoute();
 const router = useRouter();
+const { t, locale } = useI18n();
 const { openImportDialog, scanSources } = useImport();
 
 const isDragging = ref(false);
 const albumMenu = ref<{ album: AlbumSummary; x: number; y: number } | null>(null);
 let unlistenDragDrop: UnlistenFn | null = null;
 
-const navigation = [
+const navigation = computed(() => [
   {
-    label: "Library",
+    label: t("nav.sectionLibrary"),
     items: [
-      { label: "Photos", to: "/library" },
-      { label: "Favorites", to: "/favorites" },
-      { label: "Imports", to: "/imports" },
+      { label: t("nav.photos"), to: "/library" },
+      { label: t("nav.favorites"), to: "/favorites" },
+      { label: t("nav.imports"), to: "/imports" },
     ],
   },
   {
-    label: "Media Types",
+    label: t("nav.sectionMediaTypes"),
     items: [
-      { label: "Videos", to: "/videos" },
-      { label: "RAW", to: "/raw" },
+      { label: t("nav.videos"), to: "/videos" },
+      { label: t("nav.raw"), to: "/raw" },
     ],
   },
   {
-    label: "Utilities",
+    label: t("nav.sectionUtilities"),
     items: [
-      { label: "Hidden", to: "/hidden" },
-      { label: "Recently Deleted", to: "/deleted" },
+      { label: t("nav.hidden"), to: "/hidden" },
+      { label: t("nav.recentlyDeleted"), to: "/deleted" },
     ],
   },
-];
+]);
 
 function isActive(path: string) {
   return route.path === path || (path === "/library" && route.path === "/empty");
@@ -92,9 +94,9 @@ async function copyPhoto() {
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob) throw new Error("Encoding failed");
     await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-    showNotice("Photo copied.");
+    showNotice(t("actions.photoCopied"));
   } catch (error) {
-    showNotice(`Could not copy the photo: ${error}`);
+    showNotice(t("actions.copyFailed", { error: String(error) }));
   }
 }
 
@@ -106,12 +108,12 @@ async function pastePhoto() {
       const blob = await item.getType(imageType);
       await api.importClipboardImage(requireLibraryPath(), new Uint8Array(await blob.arrayBuffer()));
       await notifyLibraryChanged();
-      showNotice("Photo pasted into the library.");
+      showNotice(t("actions.pasted"));
       return;
     }
-    showNotice("The clipboard does not contain an image.");
+    showNotice(t("actions.noClipboardImage"));
   } catch (error) {
-    showNotice(`Could not paste: ${error}`);
+    showNotice(t("actions.pasteFailed", { error: String(error) }));
   }
 }
 
@@ -123,9 +125,7 @@ onMounted(async () => {
   window.addEventListener("click", closeMenus);
   const [purged] = await Promise.all([initLibrary(), loadSettings()]);
   if (purged > 0) {
-    showNotice(
-      `${purged} item${purged === 1 ? "" : "s"} older than the Recently Deleted retention period ${purged === 1 ? "was" : "were"} moved to the Recycle Bin.`
-    );
+    showNotice(t("actions.purged", purged));
   }
   void watchSync();
   if (route.name !== "import" && route.name !== "settings") {
@@ -135,9 +135,7 @@ onMounted(async () => {
       await router.replace("/library");
     }
   }
-  void setupMenu(router, { openImportDialog, copyPhoto, pastePhoto }).catch((error) =>
-    console.warn("[menu] setup failed", error)
-  );
+  await rebuildMenu();
   unlistenDragDrop = await getCurrentWebview().onDragDropEvent((event) => {
     const payload = event.payload;
     if (payload.type === "enter" || payload.type === "over") {
@@ -150,7 +148,25 @@ onMounted(async () => {
     }
   });
   void processPendingThumbnails();
+  // Coordinates of items imported before places existed; quiet, as it is automatic.
+  void api
+    .locateAssets(requireLibraryPath())
+    .then((report) => (report.succeeded > 0 ? notifyLibraryChanged() : undefined))
+    .catch((error) => console.warn("[places] locate failed", error));
 });
+
+let stopMenu: (() => void) | null = null;
+
+/** (Re)builds the native menu, e.g. after a language change. */
+async function rebuildMenu() {
+  stopMenu?.();
+  stopMenu = await setupMenu(router, { openImportDialog, copyPhoto, pastePhoto }).catch((error) => {
+    console.warn("[menu] setup failed", error);
+    return null;
+  });
+}
+
+watch(locale, () => void rebuildMenu());
 
 watch(libraryVersion, () => {
   void processPendingThumbnails();
@@ -160,6 +176,7 @@ watch(libraryVersion, () => {
 onBeforeUnmount(() => {
   window.removeEventListener("click", closeMenus);
   unlistenDragDrop?.();
+  stopMenu?.();
 });
 </script>
 
@@ -179,7 +196,7 @@ onBeforeUnmount(() => {
         </router-link>
       </div>
       <div class="sidebar-section">
-        <div class="sidebar-label">Albums</div>
+        <div class="sidebar-label">{{ $t("nav.sectionAlbums") }}</div>
         <router-link
           v-for="album in albums"
           :key="album.id"
@@ -191,7 +208,7 @@ onBeforeUnmount(() => {
           <span class="sidebar-item-name">{{ album.name }}</span>
           <span class="sidebar-count">{{ album.asset_count }}</span>
         </router-link>
-        <button class="sidebar-action" @click="newAlbum">+ New Album</button>
+        <button class="sidebar-action" @click="newAlbum">{{ $t("nav.newAlbum") }}</button>
       </div>
       <div class="sidebar-footer">
         <router-link
@@ -203,9 +220,9 @@ onBeforeUnmount(() => {
         >
           {{ activityLabel }}
         </router-link>
-        <button class="sidebar-item" @click="openImportDialog">Import…</button>
+        <button class="sidebar-item" @click="openImportDialog">{{ $t("nav.importEllipsis") }}</button>
         <router-link to="/settings" class="sidebar-item" :class="{ active: isActive('/settings') }">
-          Settings
+          {{ $t("nav.settings") }}
         </router-link>
       </div>
     </aside>
@@ -221,12 +238,12 @@ onBeforeUnmount(() => {
       :style="{ top: `${albumMenu.y}px`, left: `${albumMenu.x}px` }"
       @click.stop
     >
-      <button class="context-item neutral" @click="renameAlbum(albumMenu.album); albumMenu = null">Rename…</button>
-      <button class="context-item" @click="onDeleteAlbum(albumMenu.album)">Delete Album</button>
+      <button class="context-item neutral" @click="renameAlbum(albumMenu.album); albumMenu = null">{{ $t("nav.renameEllipsis") }}</button>
+      <button class="context-item" @click="onDeleteAlbum(albumMenu.album)">{{ $t("nav.deleteAlbum") }}</button>
     </div>
 
     <div v-if="isDragging" class="drop-overlay">
-      <div class="drop-card">Drop photos, videos or folders to import them</div>
+      <div class="drop-card">{{ $t("nav.dropHint") }}</div>
     </div>
 
     <AppDialogs />

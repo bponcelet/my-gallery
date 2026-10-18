@@ -21,53 +21,54 @@ function close() {
 <template>
   <div v-if="state.open" class="modal-backdrop" @click="close">
     <div class="modal-card photos-dialog" @click.stop>
-      <h3>Import from Apple Photos</h3>
+      <h3>{{ $t("dialogs.photos.title") }}</h3>
       <p class="settings-path">{{ state.path }}</p>
 
       <p v-if="state.error" class="dialog-error">{{ state.error }}</p>
-      <p v-else-if="!state.summary" class="settings-subtitle">Reading the library…</p>
+      <p v-else-if="!state.summary" class="settings-subtitle">{{ $t("dialogs.photos.reading") }}</p>
       <template v-else>
         <ul class="photos-summary">
-          <li><strong>{{ state.summary.photos }}</strong> photos and <strong>{{ state.summary.videos }}</strong> videos</li>
+          <li>{{ $t("dialogs.photos.counts", { photos: state.summary.photos, videos: state.summary.videos }) }}</li>
           <li v-if="state.summary.has_metadata">
-            {{ state.summary.albums }} albums · {{ state.summary.favorites }} favorites · {{ state.summary.hidden }} hidden
+            {{
+              $t("dialogs.photos.details", {
+                albums: state.summary.albums,
+                favorites: state.summary.favorites,
+                hidden: state.summary.hidden,
+              })
+            }}
           </li>
           <li v-if="state.summary.unavailable" class="photos-warning">
-            {{ state.summary.unavailable }} items are only in iCloud and will be skipped. To include them, choose
-            “Download Originals to this Mac” in Photos settings on the Mac first.
+            {{ $t("dialogs.photos.icloudOnly", { n: state.summary.unavailable }) }}
           </li>
-          <li v-if="state.summary.trashed">{{ state.summary.trashed }} items in Recently Deleted are skipped.</li>
-          <li v-if="!state.summary.has_metadata" class="photos-warning">
-            The catalog of this library could not be read: files are imported without albums, favorites or dates from
-            Photos.
-          </li>
+          <li v-if="state.summary.trashed">{{ $t("dialogs.photos.trashed", { n: state.summary.trashed }) }}</li>
+          <li v-if="!state.summary.has_metadata" class="photos-warning">{{ $t("dialogs.photos.noCatalog") }}</li>
         </ul>
 
         <template v-if="state.summary.has_metadata">
           <label class="option">
             <input v-model="options.albums" type="checkbox" />
-            Recreate albums (albums in folders become “Folder / Album”)
+            {{ $t("dialogs.photos.albums") }}
           </label>
           <label class="option">
             <input v-model="options.include_hidden" type="checkbox" />
-            Import hidden items (they stay hidden)
+            {{ $t("dialogs.photos.hidden") }}
           </label>
         </template>
         <p class="settings-subtitle">
-          Originals are {{ settings.copy_files_on_import ? "copied into your library" : "referenced where they are" }}.
-          Edits made in Photos are not imported, and items already in your library are not copied again. The Photos
-          library itself is not modified.
+          {{ settings.copy_files_on_import ? $t("dialogs.photos.copied") : $t("dialogs.photos.referenced") }}
+          {{ $t("dialogs.photos.note") }}
         </p>
       </template>
 
       <div class="detail-actions dialog-actions">
-        <button class="ghost" @click="close">Cancel</button>
+        <button class="ghost" @click="close">{{ $t("common.cancel") }}</button>
         <button
           class="primary"
           :disabled="!state.summary || importCount === 0"
           @click="importApplePhotosLibrary({ ...options })"
         >
-          Import {{ importCount }} Items
+          {{ $t("dialogs.photos.import", { n: importCount }) }}
         </button>
       </div>
     </div>

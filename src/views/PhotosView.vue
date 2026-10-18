@@ -32,6 +32,7 @@ import {
   toggleFavorite,
 } from "../composables/useActions";
 import { formatDate, formatGroupLabel } from "../format";
+import { t } from "../i18n";
 import { albums, libraryPath, libraryVersion } from "../stores/library";
 import { browseQuery, browseReturnPath } from "../stores/selection";
 import { MAX_TILE_SIZE, MIN_TILE_SIZE, settings, updateSettings } from "../stores/settings";
@@ -62,9 +63,9 @@ const album = computed(() =>
 );
 const importLabel = ref("");
 const title = computed(() => {
-  if (scopeKind.value === "album") return album.value?.name ?? "Album";
-  if (scopeKind.value === "import") return importLabel.value || "Import";
-  return (route.meta.title as string | undefined) ?? "Library";
+  if (scopeKind.value === "album") return album.value?.name ?? t("photos.album");
+  if (scopeKind.value === "import") return importLabel.value || t("photos.import");
+  return t((route.meta.titleKey as string | undefined) ?? "nav.library");
 });
 
 const isTimeline = computed(() => scopeKind.value === "library");
@@ -243,23 +244,20 @@ async function loadImportLabel() {
   if (scopeKind.value !== "import" || !libraryPath.value) return;
   const sessions = await api.listImports(libraryPath.value);
   const session = sessions.find((item) => item.id === routeId.value);
-  importLabel.value = session ? `Import of ${formatDate(session.started_at)}` : "Import";
+  importLabel.value = session ? t("photos.importOf", { date: formatDate(session.started_at) }) : t("photos.import");
 }
 watch([routeId, scopeKind], loadImportLabel, { immediate: true });
 
 const emptyMessage = computed(() => {
-  if (search.value) return `No results for “${search.value}”.`;
+  if (search.value) return t("photos.empty.search", { query: search.value });
   switch (scopeKind.value) {
     case "favorites":
-      return "No favorites yet. Press . or click ♥ in the viewer to add one.";
     case "hidden":
-      return "No hidden items.";
     case "deleted":
-      return "Recently Deleted is empty.";
     case "album":
-      return "This album is empty. Select photos in the library and choose Add to Album.";
+      return t(`photos.empty.${scopeKind.value}`);
     default:
-      return "Nothing to show.";
+      return t("photos.empty.default");
   }
 });
 
@@ -281,17 +279,22 @@ onBeforeUnmount(() => {
         <div class="breadcrumb">
           {{ title }}
           <span class="breadcrumb-count" v-if="!showCards">
-            {{ feed.count.value }} item{{ feed.count.value === 1 ? "" : "s" }}
+            {{ $t("common.items", feed.count.value) }}
           </span>
         </div>
         <div v-if="isTimeline && !search" class="view-toggle">
-          <button class="pill" :class="{ active: mode === 'years' }" @click="setMode('years')">Years</button>
-          <button class="pill" :class="{ active: mode === 'months' }" @click="setMode('months')">Months</button>
-          <button class="pill" :class="{ active: mode === 'days' }" @click="setMode('days')">Days</button>
-          <button class="pill" :class="{ active: mode === 'all' }" @click="setMode('all')">All Photos</button>
+          <button
+            v-for="option in (['years', 'months', 'days', 'all'] as const)"
+            :key="option"
+            class="pill"
+            :class="{ active: mode === option }"
+            @click="setMode(option)"
+          >
+            {{ $t(`photos.modes.${option}`) }}
+          </button>
         </div>
         <div v-else-if="isDeleted" class="import-subtitle">
-          Items are kept for {{ settings.deleted_retention_days }} days before being removed.
+          {{ $t("photos.retention", { days: settings.deleted_retention_days }) }}
         </div>
       </div>
       <div class="topbar-center">
@@ -301,46 +304,48 @@ onBeforeUnmount(() => {
             v-model="searchInput"
             type="search"
             data-search
-            placeholder="Search names, titles, keywords, cameras, dates"
+            :placeholder="$t('photos.searchPlaceholder')"
             @keydown.escape="searchInput = ''"
           />
         </div>
       </div>
       <div class="topbar-right">
         <template v-if="album">
-          <button class="ghost" @click="renameAlbum(album)">Rename</button>
-          <button class="ghost" @click="onDeleteAlbum">Delete Album</button>
+          <button class="ghost" @click="renameAlbum(album)">{{ $t("common.rename") }}</button>
+          <button class="ghost" @click="onDeleteAlbum">{{ $t("nav.deleteAlbum") }}</button>
         </template>
         <button v-if="isDeleted" class="primary" :disabled="feed.count.value === 0" @click="emptyRecentlyDeleted">
-          Empty Recently Deleted
+          {{ $t("photos.emptyDeleted") }}
         </button>
-        <button v-else class="primary" @click="openImportDialog">Import</button>
+        <button v-else class="primary" @click="openImportDialog">{{ $t("common.import") }}</button>
       </div>
     </header>
 
     <div class="library-toolbar">
       <div class="toolbar-left">
         <template v-if="selectionCount > 0">
-          <div class="select"><span>{{ selectionCount }} selected</span></div>
+          <div class="select"><span>{{ $t("common.selected", { n: selectionCount }) }}</span></div>
           <template v-if="isDeleted">
-            <button class="ghost" @click="run(restoreAssets, true)">Restore</button>
+            <button class="ghost" @click="run(restoreAssets, true)">{{ $t("common.restore") }}</button>
           </template>
           <template v-else>
-            <button class="ghost icon" title="Favorite (.)" @click="run(toggleFavorite)">♥</button>
-            <button class="ghost icon" title="Rotate Counterclockwise" @click="run((ids) => rotate(ids, -1))">⟲</button>
-            <button class="ghost icon" title="Rotate Clockwise" @click="run((ids) => rotate(ids, 1))">⟳</button>
-            <button class="ghost" @click="run(openAlbumPicker)">Add to Album</button>
-            <button class="ghost" @click="run((ids) => openExport(ids))">Export</button>
-            <button v-if="isHidden" class="ghost" @click="run((ids) => setHidden(ids, false), true)">Unhide</button>
-            <button v-if="album" class="ghost" @click="run((ids) => removeFromAlbum(album!.id, ids), true)">
-              Remove from Album
+            <button class="ghost icon" :title="$t('photos.favoriteShortcut')" @click="run(toggleFavorite)">♥</button>
+            <button class="ghost icon" :title="$t('photos.rotateLeft')" @click="run((ids) => rotate(ids, -1))">⟲</button>
+            <button class="ghost icon" :title="$t('photos.rotateRight')" @click="run((ids) => rotate(ids, 1))">⟳</button>
+            <button class="ghost" @click="run(openAlbumPicker)">{{ $t("photos.addToAlbum") }}</button>
+            <button class="ghost" @click="run((ids) => openExport(ids))">{{ $t("common.export") }}</button>
+            <button v-if="isHidden" class="ghost" @click="run((ids) => setHidden(ids, false), true)">
+              {{ $t("common.unhide") }}
             </button>
-            <button class="ghost" @click="deleteSelection">Delete</button>
+            <button v-if="album" class="ghost" @click="run((ids) => removeFromAlbum(album!.id, ids), true)">
+              {{ $t("photos.removeFromAlbum") }}
+            </button>
+            <button class="ghost" @click="deleteSelection">{{ $t("common.delete") }}</button>
           </template>
         </template>
       </div>
       <div class="toolbar-right">
-        <label class="zoom" title="Thumbnail size">
+        <label class="zoom" :title="$t('photos.thumbnailSize')">
           <span>−</span>
           <input
             v-model.number="zoomInput"
@@ -352,23 +357,23 @@ onBeforeUnmount(() => {
           />
           <span>+</span>
         </label>
-        <select v-model="filter" class="detail-select" title="Filter">
-          <option value="all">Filter By: All Items</option>
-          <option value="favorites">Favorites</option>
-          <option value="photos">Photos</option>
-          <option value="videos">Videos</option>
-          <option value="offloaded">Offloaded</option>
-          <option value="not_backed_up">Not Backed Up</option>
+        <select v-model="filter" class="detail-select" :title="$t('photos.filter')">
+          <option value="all">{{ $t("photos.filters.all") }}</option>
+          <option value="favorites">{{ $t("photos.filters.favorites") }}</option>
+          <option value="photos">{{ $t("photos.filters.photos") }}</option>
+          <option value="videos">{{ $t("photos.filters.videos") }}</option>
+          <option value="offloaded">{{ $t("photos.filters.offloaded") }}</option>
+          <option value="not_backed_up">{{ $t("photos.filters.notBackedUp") }}</option>
         </select>
         <select
           v-if="!isDeleted"
           class="detail-select"
           :value="settings.newest_first ? 'desc' : 'asc'"
-          title="Sort"
+          :title="$t('photos.sort')"
           @change="updateSettings({ newest_first: ($event.target as HTMLSelectElement).value === 'desc' })"
         >
-          <option value="asc">Oldest First</option>
-          <option value="desc">Newest First</option>
+          <option value="asc">{{ $t("photos.oldestFirst") }}</option>
+          <option value="desc">{{ $t("photos.newestFirst") }}</option>
         </select>
       </div>
     </div>
@@ -412,30 +417,34 @@ onBeforeUnmount(() => {
       @click.stop
     >
       <template v-if="isDeleted">
-        <button class="context-item neutral" @click="run(restoreAssets, true)">Restore</button>
+        <button class="context-item neutral" @click="run(restoreAssets, true)">{{ $t("common.restore") }}</button>
       </template>
       <template v-else>
-        <button class="context-item neutral" @click="run((ids) => openAsset(ids[0]))">Open</button>
-        <button class="context-item neutral" @click="run(toggleFavorite)">Favorite / Unfavorite</button>
-        <button class="context-item neutral" @click="run((ids) => rotate(ids, 1))">Rotate Clockwise</button>
-        <button class="context-item neutral" @click="run((ids) => rotate(ids, -1))">Rotate Counterclockwise</button>
+        <button class="context-item neutral" @click="run((ids) => openAsset(ids[0]))">{{ $t("common.open") }}</button>
+        <button class="context-item neutral" @click="run(toggleFavorite)">{{ $t("photos.favoriteToggle") }}</button>
+        <button class="context-item neutral" @click="run((ids) => rotate(ids, 1))">{{ $t("photos.rotateRight") }}</button>
+        <button class="context-item neutral" @click="run((ids) => rotate(ids, -1))">{{ $t("photos.rotateLeft") }}</button>
         <div class="context-separator"></div>
-        <button class="context-item neutral" @click="run(openAlbumPicker)">Add to Album…</button>
+        <button class="context-item neutral" @click="run(openAlbumPicker)">{{ $t("photos.addToAlbumEllipsis") }}</button>
         <button v-if="album" class="context-item neutral" @click="run((ids) => removeFromAlbum(album!.id, ids), true)">
-          Remove from Album
+          {{ $t("photos.removeFromAlbum") }}
         </button>
-        <button class="context-item neutral" @click="run(openAdjustDate)">Adjust Date and Time…</button>
+        <button class="context-item neutral" @click="run(openAdjustDate)">{{ $t("photos.adjustDate") }}</button>
         <div class="context-separator"></div>
-        <button class="context-item neutral" @click="run((ids) => openExport(ids))">Export…</button>
-        <button class="context-item neutral" @click="run((ids) => openExport(ids, true))">Export Unmodified Original…</button>
-        <button class="context-item neutral" @click="run((ids) => revealInFolder(ids[0]))">Show in File Manager</button>
+        <button class="context-item neutral" @click="run((ids) => openExport(ids))">{{ $t("common.exportEllipsis") }}</button>
+        <button class="context-item neutral" @click="run((ids) => openExport(ids, true))">{{ $t("photos.exportOriginal") }}</button>
+        <button class="context-item neutral" @click="run((ids) => revealInFolder(ids[0]))">{{ $t("common.showInFileManager") }}</button>
         <div class="context-separator"></div>
-        <button class="context-item neutral" @click="run((ids) => setOffload(ids, true))">Offload Original</button>
-        <button class="context-item neutral" @click="run((ids) => setOffload(ids, false))">Keep Original on This Computer</button>
+        <button class="context-item neutral" @click="run((ids) => setOffload(ids, true))">{{ $t("photos.offload") }}</button>
+        <button class="context-item neutral" @click="run((ids) => setOffload(ids, false))">{{ $t("photos.keepLocal") }}</button>
         <div class="context-separator"></div>
-        <button v-if="isHidden" class="context-item neutral" @click="run((ids) => setHidden(ids, false), true)">Unhide</button>
-        <button v-else class="context-item neutral" @click="run((ids) => setHidden(ids, true), true)">Hide</button>
-        <button class="context-item" @click="deleteSelection">Delete</button>
+        <button v-if="isHidden" class="context-item neutral" @click="run((ids) => setHidden(ids, false), true)">
+          {{ $t("common.unhide") }}
+        </button>
+        <button v-else class="context-item neutral" @click="run((ids) => setHidden(ids, true), true)">
+          {{ $t("common.hide") }}
+        </button>
+        <button class="context-item" @click="deleteSelection">{{ $t("common.delete") }}</button>
       </template>
     </div>
   </div>

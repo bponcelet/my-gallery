@@ -2,34 +2,29 @@
 import { computed, ref } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { api, type StorageSummary, type SyncStatus, type TargetStatus } from "../api";
+import { t } from "../i18n";
 import { libraryPath, notifyLibraryChanged } from "./library";
 
 export const targets = ref<TargetStatus[]>([]);
 export const summary = ref<StorageSummary | null>(null);
 export const syncStatus = ref<SyncStatus | null>(null);
 
-const PHASE_LABELS: Record<string, string> = {
-  verify: "Verifying",
-  backup: "Backing up",
-  snapshot: "Saving library snapshot",
-  offload: "Offloading",
-  recall: "Downloading originals",
-};
+const PHASES = ["verify", "backup", "snapshot", "offload", "recall"];
 
 /** One-line activity text for the sidebar. */
 export const activityLabel = computed(() => {
   const status = syncStatus.value;
-  if (status?.running && status.phase && PHASE_LABELS[status.phase]) {
+  if (status?.running && PHASES.includes(status.phase)) {
     const counter = status.total > 1 ? ` ${status.done}/${status.total}` : "";
     const where = status.target ? ` · ${status.target}` : "";
-    return `${PHASE_LABELS[status.phase]}${counter}${where}`;
+    return `${t(`storage.phases.${status.phase}`)}${counter}${where}`;
   }
   if (targets.value.length === 0) return "";
   const offline = targets.value.filter((target) => target.enabled && !target.online);
-  if (offline.length > 0) return `${offline.map((t) => t.name).join(", ")} offline`;
+  if (offline.length > 0) return t("storage.offline", { names: offline.map((target) => target.name).join(", ") });
   const s = summary.value;
-  if (s && s.backed_up < s.assets) return `${s.assets - s.backed_up} items not backed up yet`;
-  return "All items backed up";
+  if (s && s.backed_up < s.assets) return t("storage.notBackedUp", s.assets - s.backed_up);
+  return t("storage.allBackedUp");
 });
 
 export async function refreshStorage() {

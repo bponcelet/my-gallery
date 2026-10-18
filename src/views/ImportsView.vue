@@ -19,22 +19,22 @@ watch([libraryPath, libraryVersion], load, { immediate: true });
   <div class="library-view">
     <header class="topbar">
       <div class="topbar-left">
-        <div class="breadcrumb">Imports</div>
-        <div class="import-subtitle">Photos and videos grouped by import session.</div>
+        <div class="breadcrumb">{{ $t("importsView.title") }}</div>
+        <div class="import-subtitle">{{ $t("importsView.subtitle") }}</div>
       </div>
       <div class="topbar-center"></div>
       <div class="topbar-right"></div>
     </header>
     <p v-if="sessions.length === 0" class="settings-subtitle">
-      No import sessions yet. Items imported before this version are not grouped.
+      {{ $t("importsView.empty") }}
     </p>
     <div class="sessions">
       <router-link v-for="session in sessions" :key="session.id" :to="`/imports/${session.id}`" class="session">
         <img v-if="session.cover_path" :src="fileSrc(session.cover_path)" alt="" loading="lazy" />
         <div v-else class="session-empty"></div>
         <div>
-          <strong>{{ formatDate(session.started_at) || "Unknown date" }}</strong>
-          <span>{{ session.asset_count }} item{{ session.asset_count === 1 ? "" : "s" }}</span>
+          <strong>{{ formatDate(session.started_at) || $t("common.unknownDate") }}</strong>
+          <span>{{ $t("common.items", session.asset_count) }}</span>
         </div>
       </router-link>
     </div>

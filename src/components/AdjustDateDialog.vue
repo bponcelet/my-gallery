@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import { api } from "../api";
 import { adjustDates, dialogs } from "../composables/useActions";
 import { formatDate, fromLocalInputValue, toLocalInputValue } from "../format";
 import { requireLibraryPath } from "../stores/library";
 
+const { t } = useI18n();
 const original = ref<string | null>(null);
 const value = ref("");
 const error = ref("");
@@ -29,7 +31,7 @@ function close() {
 async function apply() {
   const next = fromLocalInputValue(value.value);
   if (!next) {
-    error.value = "Enter a valid date and time.";
+    error.value = t("dialogs.adjustDate.invalid");
     return;
   }
   const ids = [...dialogs.adjustDate.ids];
@@ -47,18 +49,16 @@ async function apply() {
 <template>
   <div v-if="dialogs.adjustDate.open" class="modal-backdrop" @click="close">
     <div class="modal-card" @click.stop>
-      <h3>Adjust Date and Time</h3>
+      <h3>{{ $t("dialogs.adjustDate.title") }}</h3>
       <p class="settings-subtitle">
-        Original: {{ original ? formatDate(original) : "Unknown" }}
+        {{ $t("dialogs.adjustDate.original", { date: original ? formatDate(original) : $t("common.unknown") }) }}
       </p>
       <input v-model="value" type="datetime-local" step="1" class="detail-select" />
-      <p v-if="count > 1" class="settings-subtitle">
-        The first of the {{ count }} selected items gets this date; the others are shifted by the same amount.
-      </p>
+      <p v-if="count > 1" class="settings-subtitle">{{ $t("dialogs.adjustDate.shiftNote", { n: count }) }}</p>
       <p v-if="error" class="dialog-error">{{ error }}</p>
       <div class="detail-actions dialog-actions">
-        <button class="ghost" @click="close">Cancel</button>
-        <button class="primary" @click="apply">Adjust</button>
+        <button class="ghost" @click="close">{{ $t("common.cancel") }}</button>
+        <button class="primary" @click="apply">{{ $t("dialogs.adjustDate.apply") }}</button>
       </div>
     </div>
   </div>

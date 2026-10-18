@@ -14,7 +14,7 @@ use crate::{
     db,
     export::{self, ExportOptions},
     import::{self, ImportJobState, ImportState},
-    library,
+    library, places,
     models::{
         AlbumSummary, AssetNeighbors, AssetQuery, AssetSummary, AssetTile, DateAdjustment,
         Granularity, ImportCandidate, ImportOptions, ImportProgress, ImportScanResult, ImportStatus,
@@ -401,6 +401,17 @@ pub async fn rebuild_thumbnails(app: tauri::AppHandle, library_path: String) -> 
         let root = PathBuf::from(library_path);
         thumbnails::rebuild_all(&mut db::open(&root)?, &root, |done, total| {
             emit_task_progress(&app, "rebuild_thumbnails", done, total);
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn locate_assets(app: tauri::AppHandle, library_path: String) -> Result<TaskReport, String> {
+    blocking(move || {
+        let root = PathBuf::from(library_path);
+        places::locate_pending(&mut db::open(&root)?, &root, |done, total| {
+            emit_task_progress(&app, "places", done, total);
         })
     })
     .await

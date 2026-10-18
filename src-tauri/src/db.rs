@@ -11,7 +11,7 @@ use std::{collections::HashSet, fs, path::Path, time::Duration};
 use crate::{fts, media, storage};
 
 pub const DB_FILE: &str = "library.sqlite";
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 const BACKUPS_DIR: &str = "backups";
 
 /// Opens (creating if needed) the database of a library and migrates it.
@@ -87,6 +87,7 @@ fn migrate(conn: &Connection, library_root: &Path) -> Result<(), String> {
             3 => migrate_v3_relative_paths(&tx, library_root)?,
             4 => migrate_v4_organization(&tx)?,
             5 => migrate_v5_storage_targets(&tx)?,
+            6 => migrate_v6_places(&tx)?,
             _ => return Err(format!("Unknown schema version {next}")),
         }
         tx.execute_batch(&format!("PRAGMA user_version = {next}"))
@@ -314,7 +315,7 @@ fn migrate_v4_organization(conn: &Connection) -> Result<(), String> {
                 .map_err(|e| format!("Update format: {e}"))?;
         }
     }
-    fts::reindex_all(conn)
+    Ok(())
 }
 
 /// Storage locations (external drives, NAS shares), verified copies of
@@ -354,6 +355,32 @@ fn migrate_v5_storage_targets(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("Assign library id: {e}"))?;
     Ok(())
+}
+
+/// GPS coordinates and named places; the search index gains a places column.
+fn migrate_v6_places(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "
+        ALTER TABLE assets ADD COLUMN latitude REAL;
+        ALTER TABLE assets ADD COLUMN longitude REAL;
+        ALTER TABLE assets ADD COLUMN place_id INTEGER;
+        ALTER TABLE assets ADD COLUMN location_scanned INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE IF NOT EXISTS places (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          country_code TEXT,
+          country_names TEXT,
+          latitude REAL,
+          longitude REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_assets_place ON assets(place_id);
+        DROP TABLE IF EXISTS assets_fts;
+        ",
+    )
+    .map_err(|e| format!("Add places: {e}"))?;
+    conn.execute_batch(fts::CREATE_TABLE)
+        .map_err(|e| format!("Create search index: {e}"))?;
+    fts::reindex_all(conn)
 }
 
 /// Random-enough identifier (hex) without an extra dependency.

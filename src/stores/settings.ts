@@ -1,6 +1,7 @@
 // User preferences, persisted by the backend in the app config file.
 import { ref } from "vue";
 import { api, type Settings } from "../api";
+import { applyLanguage } from "../i18n";
 
 export const MIN_TILE_SIZE = 80;
 export const MAX_TILE_SIZE = 400;
@@ -12,16 +13,19 @@ export const settings = ref<Settings>({
   square_thumbnails: false,
   tile_size: 170,
   autoplay_videos: false,
+  language: "system",
 });
 
 export async function loadSettings() {
   settings.value = await api.getSettings();
+  applyLanguage(settings.value.language);
 }
 
 export async function updateSettings(patch: Partial<Settings>) {
   // Apply immediately for a responsive UI, then store what the backend kept.
   settings.value = { ...settings.value, ...patch };
   settings.value = await api.updateSettings(settings.value);
+  applyLanguage(settings.value.language);
 }
 
 export function zoomBy(step: number) {

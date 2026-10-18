@@ -24,6 +24,9 @@ pub struct ExifMetadata {
     pub iso: Option<u32>,
     pub focal_length: Option<f64>,
     pub date_time_original: Option<String>,
+    /// Decimal degrees, south and west negative.
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
 }
 
 impl ExifMetadata {
@@ -90,17 +93,71 @@ fn entry_rational(endian: Endian, tiff: &[u8], entry: usize) -> Option<f64> {
     (den != 0.0).then(|| num / den)
 }
 
+/// Degrees, minutes and seconds (three rationals) as decimal degrees.
+fn entry_degrees(endian: Endian, tiff: &[u8], entry: usize) -> Option<f64> {
+    if read_u32(endian, tiff, entry + 4)? < 3 {
+        return None;
+    }
+    let offset = read_u32(endian, tiff, entry + 8)? as usize;
+    let mut total = 0.0;
+    for (index, divisor) in [1.0, 60.0, 3600.0].into_iter().enumerate() {
+        let num = read_u32(endian, tiff, offset + index * 8)? as f64;
+        let den = read_u32(endian, tiff, offset + index * 8 + 4)? as f64;
+        if den != 0.0 {
+            total += num / den / divisor;
+        }
+    }
+    Some(total)
+}
+
+/// Reads the GPS IFD (latitude/longitude with their N/S/E/W references).
+fn parse_gps_ifd(endian: Endian, tiff: &[u8], offset: usize, meta: &mut ExifMetadata) -> Option<()> {
+    let count = read_u16(endian, tiff, offset)? as usize;
+    let (mut lat_ref, mut lat, mut lon_ref, mut lon) = (None, None, None, None);
+    for i in 0..count.min(64) {
+        let entry = offset + 2 + i * 12;
+        match read_u16(endian, tiff, entry)? {
+            0x0001 => lat_ref = entry_ascii(endian, tiff, entry),
+            0x0002 => lat = entry_degrees(endian, tiff, entry),
+            0x0003 => lon_ref = entry_ascii(endian, tiff, entry),
+            0x0004 => lon = entry_degrees(endian, tiff, entry),
+            _ => {}
+        }
+    }
+    let sign = |reference: &Option<String>, negative: &str| {
+        if reference.as_deref().is_some_and(|r| r.eq_ignore_ascii_case(negative)) { -1.0 } else { 1.0 }
+    };
+    let (lat, lon) = (lat? * sign(&lat_ref, "S"), lon? * sign(&lon_ref, "W"));
+    // (0, 0) is what many cameras write when they have no fix.
+    let valid = lat.abs() <= 90.0 && lon.abs() <= 180.0 && !(lat == 0.0 && lon == 0.0);
+    if valid && meta.latitude.is_none() {
+        meta.latitude = Some(lat);
+        meta.longitude = Some(lon);
+    }
+    Some(())
+}
+
 fn set_once<T>(slot: &mut Option<T>, value: Option<T>) {
     if slot.is_none() {
         *slot = value;
     }
 }
 
+/// Offsets of the sub-IFDs referenced by an IFD.
+#[derive(Default)]
+struct SubIfds {
+    exif: Option<usize>,
+    gps: Option<usize>,
+}
+
 /// Applies the known tags of the IFD at `offset` (first value wins) and
-/// returns the Exif sub-IFD offset when present.
-fn parse_ifd(endian: Endian, tiff: &[u8], offset: usize, meta: &mut ExifMetadata) -> Option<usize> {
-    let count = read_u16(endian, tiff, offset)? as usize;
-    let mut exif_ifd = None;
+/// returns the Exif and GPS sub-IFD offsets when present.
+fn parse_ifd(endian: Endian, tiff: &[u8], offset: usize, meta: &mut ExifMetadata) -> SubIfds {
+    let mut sub = SubIfds::default();
+    let Some(count) = read_u16(endian, tiff, offset) else {
+        return sub;
+    };
+    let count = count as usize;
     for i in 0..count.min(512) {
         let entry = offset + 2 + i * 12;
         let Some(tag) = read_u16(endian, tiff, entry) else {
@@ -116,11 +173,12 @@ fn parse_ifd(endian: Endian, tiff: &[u8], offset: usize, meta: &mut ExifMetadata
             0x9003 => set_once(&mut meta.date_time_original, entry_ascii(endian, tiff, entry)),
             0x920A => set_once(&mut meta.focal_length, entry_rational(endian, tiff, entry)),
             0xA434 => set_once(&mut meta.lens_model, entry_ascii(endian, tiff, entry)),
-            0x8769 => exif_ifd = read_u32(endian, tiff, entry + 8).map(|o| o as usize),
+            0x8769 => sub.exif = read_u32(endian, tiff, entry + 8).map(|o| o as usize),
+            0x8825 => sub.gps = read_u32(endian, tiff, entry + 8).map(|o| o as usize),
             _ => {}
         }
     }
-    exif_ifd
+    sub
 }
 
 /// Parses a TIFF structure starting at `tiff[0]` (IFD0 and its Exif sub-IFD).
@@ -131,8 +189,12 @@ fn parse_tiff(tiff: &[u8], meta: &mut ExifMetadata) -> Option<()> {
         _ => return None,
     };
     let ifd0 = read_u32(endian, tiff, 4)? as usize;
-    if let Some(exif_ifd) = parse_ifd(endian, tiff, ifd0, meta) {
+    let sub = parse_ifd(endian, tiff, ifd0, meta);
+    if let Some(exif_ifd) = sub.exif {
         parse_ifd(endian, tiff, exif_ifd, meta);
+    }
+    if let Some(gps_ifd) = sub.gps {
+        parse_gps_ifd(endian, tiff, gps_ifd, meta);
     }
     Some(())
 }
@@ -281,6 +343,58 @@ pub(crate) mod tests {
         data.extend_from_slice(b"Exif\0\0");
         data.extend_from_slice(&sample_tiff());
         assert_sample(&read_exif_bytes(&data).unwrap());
+    }
+
+    /// Little-endian TIFF whose IFD0 points to a GPS IFD.
+    fn gps_tiff(lat_ref: &[u8; 2], lat: [(u32, u32); 3], lon_ref: &[u8; 2], lon: [(u32, u32); 3]) -> Vec<u8> {
+        let mut t = b"II*\0".to_vec();
+        t.extend_from_slice(&8u32.to_le_bytes());
+        // IFD0 at 8: one entry (GPS pointer), next IFD = 0.
+        let gps_offset = 8 + 2 + 12 + 4;
+        t.extend_from_slice(&1u16.to_le_bytes());
+        t.extend_from_slice(&0x8825u16.to_le_bytes());
+        t.extend_from_slice(&4u16.to_le_bytes());
+        t.extend_from_slice(&1u32.to_le_bytes());
+        t.extend_from_slice(&(gps_offset as u32).to_le_bytes());
+        t.extend_from_slice(&0u32.to_le_bytes());
+        // GPS IFD: 4 entries; rationals stored after it.
+        let values = gps_offset + 2 + 4 * 12 + 4;
+        t.extend_from_slice(&4u16.to_le_bytes());
+        for (tag, reference) in [(1u16, lat_ref), (3u16, lon_ref)] {
+            let value_index = if tag == 1 { 0 } else { 1 };
+            t.extend_from_slice(&tag.to_le_bytes());
+            t.extend_from_slice(&2u16.to_le_bytes());
+            t.extend_from_slice(&2u32.to_le_bytes());
+            t.extend_from_slice(reference);
+            t.extend_from_slice(&[0, 0]);
+            t.extend_from_slice(&(tag + 1).to_le_bytes());
+            t.extend_from_slice(&5u16.to_le_bytes());
+            t.extend_from_slice(&3u32.to_le_bytes());
+            t.extend_from_slice(&((values + value_index * 24) as u32).to_le_bytes());
+        }
+        t.extend_from_slice(&0u32.to_le_bytes());
+        for (num, den) in lat.iter().chain(lon.iter()) {
+            t.extend_from_slice(&num.to_le_bytes());
+            t.extend_from_slice(&den.to_le_bytes());
+        }
+        t
+    }
+
+    #[test]
+    fn parses_gps_coordinates() {
+        // 50°50'51.6"N 4°21'7.2"E (Brussels).
+        let north_east = gps_tiff(b"N\0", [(50, 1), (50, 1), (516, 10)], b"E\0", [(4, 1), (21, 1), (72, 10)]);
+        let meta = read_exif_bytes(&north_east).unwrap();
+        assert!((meta.latitude.unwrap() - 50.8476).abs() < 1e-4);
+        assert!((meta.longitude.unwrap() - 4.3520).abs() < 1e-4);
+
+        let south_west = gps_tiff(b"S\0", [(33, 1), (52, 1), (0, 1)], b"W\0", [(70, 1), (30, 1), (0, 1)]);
+        let meta = read_exif_bytes(&south_west).unwrap();
+        assert!((meta.latitude.unwrap() + 33.8667).abs() < 1e-4);
+        assert!((meta.longitude.unwrap() + 70.5).abs() < 1e-4);
+
+        let no_fix = gps_tiff(b"N\0", [(0, 1), (0, 1), (0, 1)], b"E\0", [(0, 1), (0, 1), (0, 1)]);
+        assert_eq!(read_exif_bytes(&no_fix).unwrap().latitude, None);
     }
 
     #[test]

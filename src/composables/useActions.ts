@@ -14,6 +14,7 @@ import {
   type TaskProgress,
   type TaskReport,
 } from "../api";
+import { t } from "../i18n";
 import { notifyLibraryChanged, refreshAlbums, requireLibraryPath } from "../stores/library";
 import { refreshStorage, targets } from "../stores/storage";
 
@@ -65,14 +66,10 @@ export function closePrompt(value: string | null) {
   resolve?.(value?.trim() ? value.trim() : null);
 }
 
-function plural(count: number, noun: string) {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
-
 // --- Albums -----------------------------------------------------------------
 
 export async function createAlbum(name?: string): Promise<AlbumSummary | null> {
-  const albumName = name ?? (await promptText("New Album", "", "Create"));
+  const albumName = name ?? (await promptText(t("actions.newAlbum"), "", t("common.create")));
   if (!albumName) {
     return null;
   }
@@ -82,7 +79,7 @@ export async function createAlbum(name?: string): Promise<AlbumSummary | null> {
 }
 
 export async function renameAlbum(album: AlbumSummary) {
-  const name = await promptText("Rename Album", album.name, "Rename");
+  const name = await promptText(t("actions.renameAlbum"), album.name, t("common.rename"));
   if (name && name !== album.name) {
     await api.renameAlbum(requireLibraryPath(), album.id, name);
     await refreshAlbums();
@@ -90,10 +87,12 @@ export async function renameAlbum(album: AlbumSummary) {
 }
 
 export async function deleteAlbum(album: AlbumSummary): Promise<boolean> {
-  const confirmed = await ask(
-    `Delete the album "${album.name}"? The photos stay in your library.`,
-    { title: "Delete Album", kind: "warning", okLabel: "Delete", cancelLabel: "Cancel" }
-  );
+  const confirmed = await ask(t("actions.deleteAlbumConfirm", { name: album.name }), {
+    title: t("actions.deleteAlbumTitle"),
+    kind: "warning",
+    okLabel: t("common.delete"),
+    cancelLabel: t("common.cancel"),
+  });
   if (confirmed) {
     await api.deleteAlbum(requireLibraryPath(), album.id);
     await refreshAlbums();
@@ -137,7 +136,7 @@ export async function setHidden(ids: number[], hidden: boolean) {
   if (ids.length === 0) return;
   await api.setHidden(requireLibraryPath(), ids, hidden);
   await notifyLibraryChanged();
-  showNotice(hidden ? `${plural(ids.length, "item")} hidden. See them in the Hidden album.` : `${plural(ids.length, "item")} unhidden.`);
+  showNotice(hidden ? t("actions.hidden", ids.length) : t("actions.unhidden", ids.length));
 }
 
 export async function rotate(ids: number[], quarters: number) {
@@ -150,7 +149,7 @@ export async function deleteAssets(ids: number[]) {
   if (ids.length === 0) return;
   await api.deleteAssets(requireLibraryPath(), ids);
   await notifyLibraryChanged();
-  showNotice(`${plural(ids.length, "item")} moved to Recently Deleted.`);
+  showNotice(t("actions.deleted", ids.length));
 }
 
 export async function restoreAssets(ids: number[]) {
@@ -160,10 +159,12 @@ export async function restoreAssets(ids: number[]) {
 }
 
 export async function emptyRecentlyDeleted() {
-  const confirmed = await ask(
-    "Permanently delete all items in Recently Deleted? This cannot be undone.",
-    { title: "Empty Recently Deleted", kind: "warning", okLabel: "Delete", cancelLabel: "Cancel" }
-  );
+  const confirmed = await ask(t("actions.emptyDeletedConfirm"), {
+    title: t("actions.emptyDeletedTitle"),
+    kind: "warning",
+    okLabel: t("common.delete"),
+    cancelLabel: t("common.cancel"),
+  });
   if (confirmed) {
     await api.purgeDeletedAssets(requireLibraryPath(), true);
     await notifyLibraryChanged();
@@ -190,16 +191,12 @@ export async function adjustDates(ids: number[], adjustment: DateAdjustment) {
 export async function setOffload(ids: number[], offload: boolean) {
   if (ids.length === 0) return;
   if (offload && targets.value.length === 0) {
-    showNotice("Add a storage location in Settings › Storage before offloading originals.");
+    showNotice(t("actions.addStorageFirst"));
     return;
   }
   await api.setOffload(requireLibraryPath(), ids, offload);
   await Promise.all([notifyLibraryChanged(), refreshStorage()]);
-  showNotice(
-    offload
-      ? `${plural(ids.length, "original")} will be offloaded once backed up to a reachable storage location.`
-      : `${plural(ids.length, "original")} will be kept on this computer.`
-  );
+  showNotice(offload ? t("actions.offloadQueued", ids.length) : t("actions.keepQueued", ids.length));
 }
 
 export async function revealInFolder(id: number) {
@@ -226,18 +223,16 @@ async function runTask(label: string, task: string, run: () => Promise<TaskRepor
   try {
     const report = await run();
     const failures = report.failed.length;
-    const skipped = report.skipped > 0 ? `, ${report.skipped} already in the library` : "";
-    showNotice(
-      failures === 0
-        ? `${label}: ${plural(report.succeeded, "item")} done${skipped}.`
-        : `${label}: ${report.succeeded} done${skipped}, ${failures} failed (${report.failed.slice(0, 3).join("; ")}).`
-    );
+    const skipped = report.skipped > 0 ? t("actions.taskSkipped", { n: report.skipped }) : "";
+    const failed =
+      failures > 0 ? t("actions.taskFailed", { n: failures, examples: report.failed.slice(0, 3).join("; ") }) : "";
+    showNotice(`${t("actions.taskDone", { task: label, n: report.succeeded }, report.succeeded)}${skipped}${failed}.`);
     if (failures > 0) {
       console.warn(`[${task}] failures`, report.failed);
     }
     return report;
   } catch (error) {
-    showNotice(`${label} failed: ${error}`);
+    showNotice(t("actions.taskError", { task: label, error: String(error) }));
     throw error;
   } finally {
     unlisten();
@@ -252,7 +247,7 @@ export function openExport(ids: number[], original = false) {
 }
 
 export function exportAssets(ids: number[], options: ExportOptions) {
-  return runTask("Export", "export", () => api.exportAssets(requireLibraryPath(), ids, options));
+  return runTask(t("actions.tasks.export"), "export", () => api.exportAssets(requireLibraryPath(), ids, options));
 }
 
 // --- Apple Photos library import ----------------------------------------------------
@@ -268,10 +263,10 @@ export async function chooseApplePhotosLibrary() {
     isMac
       ? {
           multiple: false,
-          title: "Choose a Photos library",
-          filters: [{ name: "Photos Library", extensions: ["photoslibrary"] }],
+          title: t("dialogs.photos.pickMac"),
+          filters: [{ name: t("dialogs.photos.filterName"), extensions: ["photoslibrary"] }],
         }
-      : { directory: true, multiple: false, title: "Choose a Photos library (…photoslibrary folder)" }
+      : { directory: true, multiple: false, title: t("dialogs.photos.pickOther") }
   );
   if (!picked || Array.isArray(picked)) return;
   Object.assign(dialogs.photosLibrary, { open: true, path: picked, summary: null, error: "" });
@@ -286,7 +281,7 @@ export async function importApplePhotosLibrary(options: PhotosImportOptions) {
   const path = dialogs.photosLibrary.path;
   dialogs.photosLibrary.open = false;
   try {
-    await runTask("Import from Photos", "photos_import", () =>
+    await runTask(t("actions.tasks.photosImport"), "photos_import", () =>
       api.importPhotosLibrary(requireLibraryPath(), path, options)
     );
   } finally {
@@ -294,8 +289,14 @@ export async function importApplePhotosLibrary(options: PhotosImportOptions) {
   }
 }
 
+/** Reads GPS coordinates not read yet and names places (Settings › Advanced). */
+export async function locatePlaces() {
+  await runTask(t("actions.tasks.places"), "places", () => api.locateAssets(requireLibraryPath()));
+  await notifyLibraryChanged();
+}
+
 export async function rebuildThumbnails() {
-  await runTask("Rebuild thumbnails", "rebuild_thumbnails", () =>
+  await runTask(t("actions.tasks.rebuild"), "rebuild_thumbnails", () =>
     api.rebuildThumbnails(requireLibraryPath())
   );
   await notifyLibraryChanged();

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import AdjustDateDialog from "./AdjustDateDialog.vue";
 import ExportDialog from "./ExportDialog.vue";
 import PhotosLibraryDialog from "./PhotosLibraryDialog.vue";
@@ -13,6 +14,8 @@ import {
   showNotice,
 } from "../composables/useActions";
 import { albums } from "../stores/library";
+
+const { t } = useI18n();
 
 const promptInput = ref<HTMLInputElement | null>(null);
 watch(
@@ -31,7 +34,7 @@ async function confirmAlbum() {
   if (pickedAlbum.value === null) return;
   const added = await addToAlbum(pickedAlbum.value, dialogs.albumPicker.ids);
   dialogs.albumPicker.open = false;
-  showNotice(`Added ${added} item${added === 1 ? "" : "s"} to the album.`);
+  showNotice(t("dialogs.addedToAlbum", added));
 }
 
 async function createAndPick() {
@@ -39,23 +42,23 @@ async function createAndPick() {
   if (created) pickedAlbum.value = created.id;
 }
 
-const shortcuts: Array<[string, string]> = [
-  ["Import…", "Ctrl/⌘ Shift I"],
-  ["Export…", "Ctrl/⌘ Shift E"],
-  ["New Album", "Ctrl/⌘ N"],
-  ["Find", "Ctrl/⌘ F"],
-  ["Select All", "Ctrl/⌘ A"],
-  ["Open selected item", "Enter or Space"],
-  ["Move selection / previous–next item", "Arrow keys"],
-  ["Favorite / Unfavorite", "."],
-  ["Rotate Clockwise / Counterclockwise", "Ctrl/⌘ R / Ctrl/⌘ Alt R"],
-  ["Hide", "Ctrl/⌘ L"],
-  ["Delete (to Recently Deleted)", "Delete or Backspace"],
-  ["Show Info in viewer", "Ctrl/⌘ I"],
-  ["Back to grid", "Esc"],
-  ["Zoom In / Out", "Ctrl/⌘ = / Ctrl/⌘ −"],
-  ["Preferences", "Ctrl/⌘ ,"],
-];
+const shortcuts = computed<Array<[string, string]>>(() => [
+  [t("dialogs.shortcuts.import"), "Ctrl/⌘ Shift I"],
+  [t("dialogs.shortcuts.export"), "Ctrl/⌘ Shift E"],
+  [t("dialogs.shortcuts.newAlbum"), "Ctrl/⌘ N"],
+  [t("dialogs.shortcuts.find"), "Ctrl/⌘ F"],
+  [t("dialogs.shortcuts.selectAll"), "Ctrl/⌘ A"],
+  [t("dialogs.shortcuts.open"), t("dialogs.keys.openKeys")],
+  [t("dialogs.shortcuts.move"), t("dialogs.keys.moveKeys")],
+  [t("dialogs.shortcuts.favorite"), "."],
+  [t("dialogs.shortcuts.rotate"), "Ctrl/⌘ R / Ctrl/⌘ Alt R"],
+  [t("dialogs.shortcuts.hide"), "Ctrl/⌘ L"],
+  [t("dialogs.shortcuts.delete"), t("dialogs.keys.deleteKeys")],
+  [t("dialogs.shortcuts.info"), "Ctrl/⌘ I"],
+  [t("dialogs.shortcuts.back"), "Esc"],
+  [t("dialogs.shortcuts.zoom"), "Ctrl/⌘ = / Ctrl/⌘ −"],
+  [t("dialogs.shortcuts.settings"), "Ctrl/⌘ ,"],
+]);
 </script>
 
 <template>
@@ -69,7 +72,7 @@ const shortcuts: Array<[string, string]> = [
         @keydown.escape="closePrompt(null)"
       />
       <div class="detail-actions dialog-actions">
-        <button type="button" class="ghost" @click="closePrompt(null)">Cancel</button>
+        <button type="button" class="ghost" @click="closePrompt(null)">{{ $t("common.cancel") }}</button>
         <button type="submit" class="primary">{{ dialogs.prompt.confirmLabel }}</button>
       </div>
     </form>
@@ -77,23 +80,23 @@ const shortcuts: Array<[string, string]> = [
 
   <div v-if="dialogs.albumPicker.open" class="modal-backdrop" @click="dialogs.albumPicker.open = false">
     <div class="modal-card" @click.stop>
-      <h3 class="dialog-title">Add to Album</h3>
-      <p class="settings-subtitle">{{ dialogs.albumPicker.ids.length }} selected</p>
+      <h3 class="dialog-title">{{ $t("dialogs.addToAlbum") }}</h3>
+      <p class="settings-subtitle">{{ $t("common.selected", { n: dialogs.albumPicker.ids.length }) }}</p>
       <select v-model.number="pickedAlbum" class="detail-select">
-        <option :value="null" disabled>Select an album</option>
+        <option :value="null" disabled>{{ $t("dialogs.selectAlbum") }}</option>
         <option v-for="album in albums" :key="album.id" :value="album.id">{{ album.name }}</option>
       </select>
       <div class="detail-actions dialog-actions">
-        <button class="ghost" @click="createAndPick">New Album…</button>
-        <button class="ghost" @click="dialogs.albumPicker.open = false">Cancel</button>
-        <button class="primary" :disabled="pickedAlbum === null" @click="confirmAlbum">Add</button>
+        <button class="ghost" @click="createAndPick">{{ $t("dialogs.newAlbumEllipsis") }}</button>
+        <button class="ghost" @click="dialogs.albumPicker.open = false">{{ $t("common.cancel") }}</button>
+        <button class="primary" :disabled="pickedAlbum === null" @click="confirmAlbum">{{ $t("common.add") }}</button>
       </div>
     </div>
   </div>
 
   <div v-if="dialogs.shortcuts" class="modal-backdrop" @click="dialogs.shortcuts = false">
     <div class="modal-card shortcuts" @click.stop>
-      <h3 class="dialog-title">Keyboard Shortcuts</h3>
+      <h3 class="dialog-title">{{ $t("dialogs.shortcutsTitle") }}</h3>
       <table>
         <tr v-for="[action, keys] in shortcuts" :key="action">
           <td>{{ action }}</td>
@@ -101,14 +104,14 @@ const shortcuts: Array<[string, string]> = [
         </tr>
       </table>
       <div class="detail-actions dialog-actions">
-        <button class="primary" @click="dialogs.shortcuts = false">Close</button>
+        <button class="primary" @click="dialogs.shortcuts = false">{{ $t("common.close") }}</button>
       </div>
     </div>
   </div>
 
   <ExportDialog />
-  <PhotosLibraryDialog />
   <AdjustDateDialog />
+  <PhotosLibraryDialog />
 
   <div v-if="activeTask || notice" class="status-toast" role="status">
     <template v-if="activeTask">
@@ -130,7 +133,7 @@ const shortcuts: Array<[string, string]> = [
 }
 
 .shortcuts {
-  width: min(520px, 92vw);
+  width: min(560px, 92vw);
 }
 
 .shortcuts table {

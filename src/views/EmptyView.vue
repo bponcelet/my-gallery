@@ -9,45 +9,43 @@ const { openImportDialog } = useImport();
   <div>
     <header class="topbar">
       <div class="topbar-left">
-        <div class="breadcrumb">Library</div>
+        <div class="breadcrumb">{{ $t("nav.library") }}</div>
       </div>
       <div class="topbar-center"></div>
       <div class="topbar-right">
-        <button class="ghost" @click="openImportDialog">Import</button>
+        <button class="ghost" @click="openImportDialog">{{ $t("common.import") }}</button>
       </div>
     </header>
     <div class="empty-state">
       <div class="empty-card">
-        <h1>Welcome to My Gallery</h1>
-        <p class="empty-subtitle">
-          Start building your library by adding photos and videos from your computer, a memory card or a drive.
-        </p>
+        <h1>{{ $t("welcome.title") }}</h1>
+        <p class="empty-subtitle">{{ $t("welcome.subtitle") }}</p>
         <div class="empty-actions">
           <div class="empty-action">
             <span class="action-icon drag"></span>
             <div>
-              <h3>Drag and drop</h3>
-              <p>Drop photos, videos or whole folders onto this window.</p>
+              <h3>{{ $t("welcome.dragTitle") }}</h3>
+              <p>{{ $t("welcome.dragText") }}</p>
             </div>
           </div>
           <div class="empty-action">
             <span class="action-icon cloud"></span>
             <div>
-              <h3>Coming from Apple Photos?</h3>
-              <p>Import a Photos library with its albums, favorites, titles and keywords.</p>
+              <h3>{{ $t("welcome.appleTitle") }}</h3>
+              <p>{{ $t("welcome.appleText") }}</p>
             </div>
           </div>
           <div class="empty-action">
             <span class="action-icon folder"></span>
             <div>
-              <h3>Choose Import</h3>
-              <p>Use File › Import (Ctrl/⌘ Shift I) to pick folders, including memory cards.</p>
+              <h3>{{ $t("welcome.importTitle") }}</h3>
+              <p>{{ $t("welcome.importText") }}</p>
             </div>
           </div>
         </div>
         <div class="empty-buttons">
-          <button class="ghost" @click="chooseApplePhotosLibrary">Import from Apple Photos…</button>
-          <button class="primary" @click="openImportDialog">Import Photos</button>
+          <button class="ghost" @click="chooseApplePhotosLibrary">{{ $t("welcome.importApple") }}</button>
+          <button class="primary" @click="openImportDialog">{{ $t("welcome.importPhotos") }}</button>
         </div>
       </div>
     </div>

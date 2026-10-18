@@ -4,6 +4,8 @@ import { api, type AssetSummary } from "../api";
 import { openAdjustDate, setFavorite, setOffload } from "../composables/useActions";
 import { targets } from "../stores/storage";
 import { formatDate, formatDuration, formatFileSize } from "../format";
+import { currentLocale } from "../i18n";
+import { t } from "../i18n";
 import { libraryPath, notifyLibraryChanged, requireLibraryPath } from "../stores/library";
 
 const props = defineProps<{ asset: AssetSummary }>();
@@ -69,17 +71,38 @@ function removeKeyword(name: string) {
 
 const storageState = computed(() => {
   const asset = props.asset;
-  if (asset.is_referenced) return "Original referenced in place (not managed by storage locations)";
-  if (asset.offloaded && !asset.offload_requested) return "Downloading the original when a storage location is reachable";
-  if (asset.offloaded) return "Original offloaded · a preview is kept on this computer";
-  if (asset.offload_requested) return "Offload pending · waiting for a verified backup";
-  return "Original on this computer";
+  if (asset.is_referenced) return t("info.states.referenced");
+  if (asset.offloaded && !asset.offload_requested) return t("info.states.recalling");
+  if (asset.offloaded) return t("info.states.offloaded");
+  if (asset.offload_requested) return t("info.states.pending");
+  return t("info.states.local");
+});
+
+/** "Brussels, Belgium", with the country name in the app language. */
+const place = computed(() => {
+  const { place_name: name, country_code: code } = props.asset;
+  let country = "";
+  if (code) {
+    try {
+      country = new Intl.DisplayNames([currentLocale()], { type: "region" }).of(code) ?? code;
+    } catch {
+      country = code;
+    }
+  }
+  return [name, country].filter(Boolean).join(", ");
+});
+const coordinates = computed(() => {
+  const { latitude, longitude } = props.asset;
+  if (latitude === null || longitude === null) return "";
+  const format = (value: number, positive: string, negative: string) =>
+    `${Math.abs(value).toFixed(4)}° ${value >= 0 ? positive : negative}`;
+  return `${format(latitude, "N", "S")}, ${format(longitude, "E", "W")}`;
 });
 
 const isRotatedSideways = computed(() => props.asset.rotation % 2 === 1);
 const dimensions = computed(() => {
   const { width, height } = props.asset;
-  if (!width || !height) return "Unknown";
+  if (!width || !height) return t("common.unknown");
   return isRotatedSideways.value ? `${height} × ${width}` : `${width} × ${height}`;
 });
 const exposure = computed(() => {
@@ -108,11 +131,11 @@ const exposureLine = computed(() =>
 <template>
   <aside class="info-panel">
     <div class="info-header">
-      <h3>Info</h3>
+      <h3>{{ $t("info.title") }}</h3>
       <button
         class="favorite-toggle"
         :class="{ active: asset.favorite }"
-        :title="asset.favorite ? 'Remove from Favorites' : 'Add to Favorites'"
+        :title="asset.favorite ? $t('info.removeFavorite') : $t('info.addFavorite')"
         @click="setFavorite([asset.id], !asset.favorite)"
       >
         ♥
@@ -122,32 +145,38 @@ const exposureLine = computed(() =>
     <input
       v-model="title"
       class="info-input info-title"
-      placeholder="Add a Title"
+      :placeholder="$t('info.addTitle')"
       @blur="saveInfo"
       @keydown.enter="($event.target as HTMLInputElement).blur()"
     />
-    <textarea v-model="caption" class="info-input" rows="2" placeholder="Add a Caption" @blur="saveInfo"></textarea>
+    <textarea v-model="caption" class="info-input" rows="2" :placeholder="$t('info.addCaption')" @blur="saveInfo"></textarea>
 
     <div class="info-group">
-      <div class="info-label">Date</div>
+      <div class="info-label">{{ $t("info.date") }}</div>
       <div class="info-row">
-        <span>{{ asset.captured_at ? formatDate(asset.captured_at) : "Unknown" }}</span>
-        <button class="link" @click="openAdjustDate([asset.id])">Adjust…</button>
+        <span>{{ asset.captured_at ? formatDate(asset.captured_at) : $t("common.unknown") }}</span>
+        <button class="link" @click="openAdjustDate([asset.id])">{{ $t("info.adjust") }}</button>
       </div>
     </div>
 
+    <div v-if="place || coordinates" class="info-group">
+      <div class="info-label">{{ $t("info.location") }}</div>
+      <div v-if="place" class="info-strong">{{ place }}</div>
+      <div v-if="coordinates" class="info-muted">{{ coordinates }}</div>
+    </div>
+
     <div class="info-group">
-      <div class="info-label">Keywords</div>
+      <div class="info-label">{{ $t("info.keywords") }}</div>
       <div class="keywords">
         <span v-for="keyword in asset.keywords" :key="keyword" class="keyword">
           {{ keyword }}
-          <button :title="`Remove ${keyword}`" @click="removeKeyword(keyword)">×</button>
+          <button :title="$t('info.removeKeyword', { keyword })" @click="removeKeyword(keyword)">×</button>
         </span>
         <input
           v-model="keywordInput"
           class="keyword-input"
           list="known-keywords"
-          placeholder="Add Keyword"
+          :placeholder="$t('info.addKeyword')"
           @keydown="onKeywordKey"
           @blur="keywordInput && addKeyword()"
         />
@@ -158,37 +187,37 @@ const exposureLine = computed(() =>
     </div>
 
     <div v-if="camera || exposureLine" class="info-group">
-      <div class="info-label">Camera</div>
+      <div class="info-label">{{ $t("info.camera") }}</div>
       <div v-if="camera" class="info-strong">{{ camera }}</div>
       <div v-if="asset.lens_model" class="info-muted">{{ asset.lens_model }}</div>
       <div v-if="exposureLine" class="info-muted">{{ exposureLine }}</div>
     </div>
 
     <div v-if="targets.length > 0 || asset.offloaded" class="info-group">
-      <div class="info-label">Storage</div>
+      <div class="info-label">{{ $t("info.storage") }}</div>
       <div class="info-muted">{{ storageState }}</div>
       <div v-for="copy in asset.copies" :key="copy.target_name" class="info-muted">
         {{ copy.verified_at ? "✓" : "…" }} {{ copy.target_name }}
-        {{ copy.verified_at ? `verified ${formatDate(copy.verified_at)}` : "(verifying)" }}
+        {{ copy.verified_at ? $t("info.verified", { date: formatDate(copy.verified_at) }) : $t("info.verifying") }}
       </div>
-      <div v-if="asset.copies.length === 0 && !asset.is_referenced" class="info-muted">Not backed up yet</div>
+      <div v-if="asset.copies.length === 0 && !asset.is_referenced" class="info-muted">{{ $t("info.notBackedUp") }}</div>
       <div v-if="!asset.is_referenced" class="info-actions">
         <button v-if="asset.offload_requested" class="link" @click="setOffload([asset.id], false)">
-          Keep Original on This Computer
+          {{ $t("photos.keepLocal") }}
         </button>
-        <button v-else class="link" @click="setOffload([asset.id], true)">Offload Original</button>
+        <button v-else class="link" @click="setOffload([asset.id], true)">{{ $t("photos.offload") }}</button>
       </div>
     </div>
 
     <div class="info-group">
-      <div class="info-label">File</div>
+      <div class="info-label">{{ $t("info.file") }}</div>
       <div class="info-strong info-break">{{ asset.file_name }}</div>
       <div class="info-muted">
         {{ (asset.format ?? "").toUpperCase() }} · {{ dimensions }} · {{ formatFileSize(asset.file_size) }}
         <template v-if="asset.duration"> · {{ formatDuration(asset.duration) }}</template>
       </div>
-      <div class="info-muted">Imported {{ formatDate(asset.imported_at) }}</div>
-      <div v-if="asset.is_referenced" class="info-muted">Referenced in place (not copied into the library)</div>
+      <div class="info-muted">{{ $t("info.imported", { date: formatDate(asset.imported_at) }) }}</div>
+      <div v-if="asset.is_referenced" class="info-muted">{{ $t("info.referencedFile") }}</div>
       <div class="info-muted info-break">{{ asset.original_path }}</div>
     </div>
   </aside>

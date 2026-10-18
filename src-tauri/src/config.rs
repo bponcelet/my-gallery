@@ -25,6 +25,8 @@ pub struct Settings {
     /// Minimum tile width in pixels (grid zoom).
     pub tile_size: u32,
     pub autoplay_videos: bool,
+    /// `system`, or a language code (`en`, `fr`).
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -36,6 +38,7 @@ impl Default for Settings {
             square_thumbnails: false,
             tile_size: 170,
             autoplay_videos: false,
+            language: "system".into(),
         }
     }
 }
@@ -47,6 +50,9 @@ impl Settings {
     fn normalized(mut self) -> Self {
         self.deleted_retention_days = self.deleted_retention_days.clamp(1, 365);
         self.tile_size = self.tile_size.clamp(Self::MIN_TILE_SIZE, Self::MAX_TILE_SIZE);
+        if !["system", "en", "fr"].contains(&self.language.as_str()) {
+            self.language = "system".into();
+        }
         self
     }
 }

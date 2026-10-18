@@ -244,6 +244,9 @@ pub fn merge(target_root: &Path, source_root: &Path) -> Result<u64, String> {
                     .map_err(read)?
                     .unwrap_or_else(|| Local::now().to_rfc3339()),
                 thumb_keys: small.zip(medium),
+                // Read from the copied original by the places backfill.
+                location: None,
+                location_scanned: false,
             },
         )?;
         merged += 1;

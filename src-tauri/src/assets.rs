@@ -311,8 +311,10 @@ pub fn get(conn: &Connection, root: &Path, asset_id: i64) -> Result<Option<Asset
                     a.imported_at, v.rel_path, a.thumb_version, a.width, a.height, a.duration,
                     a.captured_at, a.camera_make, a.camera_model, a.lens_model, a.f_number,
                     a.exposure_time, a.iso, a.focal_length, a.deleted_at, a.favorite, a.hidden,
-                    a.rotation, a.title, a.caption, a.offloaded, a.offload_requested
+                    a.rotation, a.title, a.caption, a.offloaded, a.offload_requested,
+                    a.latitude, a.longitude, pl.name, pl.country_code
              FROM assets a
+             LEFT JOIN places pl ON pl.id = a.place_id
              LEFT JOIN asset_variants v ON v.asset_id = a.id AND v.variant_type = 'medium_thumb'
              LEFT JOIN asset_variants p ON p.asset_id = a.id AND p.variant_type = 'preview'
              WHERE a.id = ?1",
@@ -355,6 +357,10 @@ pub fn get(conn: &Connection, root: &Path, asset_id: i64) -> Result<Option<Asset
                     caption: row.get(26)?,
                     offloaded: row.get(27)?,
                     offload_requested: row.get(28)?,
+                    latitude: row.get(29)?,
+                    longitude: row.get(30)?,
+                    place_name: row.get(31)?,
+                    country_code: row.get(32)?,
                     keywords: Vec::new(),
                     copies: Vec::new(),
                 })
@@ -572,6 +578,11 @@ pub struct NewAsset {
     /// `(small, medium)` thumbnail keys, present only when the files exist.
     pub thumb_keys: Option<(String, String)>,
     pub preview_key: Option<String>,
+    /// GPS coordinates read from the file.
+    pub location: Option<(f64, f64)>,
+    /// Whether the file was already read for coordinates (otherwise the
+    /// places backfill reads it later).
+    pub location_scanned: bool,
 }
 
 /// Inserts an asset and its variants in one transaction. Returns the new id.
@@ -580,8 +591,8 @@ pub fn insert(conn: &mut Connection, asset: &NewAsset) -> Result<i64, String> {
     tx.execute(
         "INSERT INTO assets (sha256, media_type, format, original_key, file_name, width, height, duration,
            file_size, captured_at, camera_make, camera_model, lens_model, f_number, exposure_time, iso,
-           focal_length, imported_at, import_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+           focal_length, imported_at, import_id, latitude, longitude, location_scanned)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         rusqlite::params![
             asset.sha256,
             asset.media_type,
@@ -602,6 +613,9 @@ pub fn insert(conn: &mut Connection, asset: &NewAsset) -> Result<i64, String> {
             asset.capture.focal_length,
             asset.imported_at,
             asset.import_id,
+            asset.location.map(|l| l.0),
+            asset.location.map(|l| l.1),
+            asset.location_scanned,
         ],
     )
     .map_err(|e| format!("Insert asset: {e}"))?;
@@ -618,7 +632,14 @@ pub fn insert(conn: &mut Connection, asset: &NewAsset) -> Result<i64, String> {
     for (variant_type, key) in variants {
         set_variant(&tx, asset_id, variant_type, key)?;
     }
-    fts::reindex(&tx, asset_id)?;
+    // Naming the place also indexes the asset for search.
+    let named = match asset.location {
+        Some((latitude, longitude)) => crate::places::assign_place(&tx, asset_id, latitude, longitude)?.is_some(),
+        None => false,
+    };
+    if !named {
+        fts::reindex(&tx, asset_id)?;
+    }
     tx.commit().map_err(|e| format!("Commit insert: {e}"))?;
     Ok(asset_id)
 }
@@ -772,6 +793,8 @@ pub mod tests {
                 import_id: None,
                 thumb_keys: None,
                 preview_key: None,
+                location: None,
+                location_scanned: true,
             },
         )
         .unwrap()

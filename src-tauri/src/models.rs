@@ -44,6 +44,11 @@ pub struct AssetSummary {
     pub offload_requested: bool,
     /// Storage targets holding a copy of the original.
     pub copies: Vec<AssetCopy>,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    /// Nearest named place (city) and its ISO country code.
+    pub place_name: Option<String>,
+    pub country_code: Option<String>,
 }
 
 #[derive(Serialize, Debug)]

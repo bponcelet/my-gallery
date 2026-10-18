@@ -1,5 +1,7 @@
 //! Video metadata from ISO-BMFF containers (MP4, MOV, M4V, 3GP): creation
-//! date and duration from the `moov/mvhd` box.
+//! date and duration from the `moov/mvhd` box, and the recording location
+//! from the ISO 6709 string stored in `udta/©xyz` or the QuickTime
+//! `com.apple.quicktime.location.ISO6709` metadata item.
 
 use chrono::{DateTime, Local, Utc};
 use std::{
@@ -19,6 +21,8 @@ pub struct VideoInfo {
     pub created_at: Option<String>,
     /// Seconds.
     pub duration: Option<f64>,
+    /// Latitude and longitude in decimal degrees.
+    pub location: Option<(f64, f64)>,
 }
 
 fn be_u32(data: &[u8], offset: usize) -> Option<u32> {
@@ -84,23 +88,61 @@ fn parse_mvhd(mvhd: &[u8]) -> VideoInfo {
         (Some(scale), Some(units)) if scale > 0 => Some(units as f64 / f64::from(scale)),
         _ => None,
     };
-    VideoInfo { created_at, duration }
+    VideoInfo { created_at, duration, location: None }
+}
+
+/// Parses `±DD.DDDD±DDD.DDDD` at the start of `text` (ISO 6709, decimal degrees).
+fn parse_iso6709(text: &[u8]) -> Option<(f64, f64)> {
+    fn number(text: &[u8], max_int_digits: usize) -> Option<(f64, usize)> {
+        let sign = match text.first()? {
+            b'+' => 1.0,
+            b'-' => -1.0,
+            _ => return None,
+        };
+        let int_digits = text[1..].iter().take_while(|b| b.is_ascii_digit()).count();
+        if int_digits == 0 || int_digits > max_int_digits || text.get(1 + int_digits) != Some(&b'.') {
+            return None;
+        }
+        let frac_digits = text[2 + int_digits..].iter().take_while(|b| b.is_ascii_digit()).count();
+        if frac_digits == 0 {
+            return None;
+        }
+        let end = 2 + int_digits + frac_digits;
+        let value: f64 = std::str::from_utf8(&text[1..end]).ok()?.parse().ok()?;
+        Some((sign * value, end))
+    }
+    let (latitude, used) = number(text, 2)?;
+    let (longitude, _) = number(&text[used..], 3)?;
+    let valid = latitude.abs() <= 90.0 && longitude.abs() <= 180.0 && !(latitude == 0.0 && longitude == 0.0);
+    valid.then_some((latitude, longitude))
+}
+
+/// First ISO 6709 location string inside the `moov` metadata.
+fn find_location(moov: &[u8]) -> Option<(f64, f64)> {
+    moov.iter()
+        .enumerate()
+        .filter(|(_, byte)| **byte == b'+' || **byte == b'-')
+        .find_map(|(index, _)| parse_iso6709(&moov[index..]))
 }
 
 pub fn read_video_info(path: &Path) -> Option<VideoInfo> {
     let moov = read_moov(path)?;
+    let mut info = None;
     let mut offset = 0;
     while offset + 8 <= moov.len() {
         let size = be_u32(&moov, offset)? as usize;
         if size < 8 || offset + size > moov.len() {
-            return None;
+            break;
         }
         if &moov[offset + 4..offset + 8] == b"mvhd" {
-            return Some(parse_mvhd(&moov[offset + 8..offset + size]));
+            info = Some(parse_mvhd(&moov[offset + 8..offset + size]));
+            break;
         }
         offset += size;
     }
-    None
+    let mut info = info?;
+    info.location = find_location(&moov);
+    Some(info)
 }
 
 #[cfg(test)]
@@ -127,7 +169,12 @@ mod tests {
 
         let mut file = mp4_box(b"ftyp", b"isom\0\0\0\0");
         file.extend(mp4_box(b"mdat", &[1u8; 100]));
-        file.extend(mp4_box(b"moov", &mp4_box(b"mvhd", &mvhd)));
+        // udta/©xyz: 2-byte length, 2-byte language, then the ISO 6709 string.
+        let mut xyz = vec![0u8, 18, 0x15, 0xC7];
+        xyz.extend_from_slice(b"+50.8476+004.3520/");
+        let mut moov = mp4_box(b"mvhd", &mvhd);
+        moov.extend(mp4_box(b"udta", &mp4_box(b"\xA9xyz", &xyz)));
+        file.extend(mp4_box(b"moov", &moov));
 
         let temp = tempdir().map_err(|e| e.to_string())?;
         let path = temp.path().join("clip.mp4");
@@ -137,6 +184,8 @@ mod tests {
         let created_at = DateTime::parse_from_rfc3339(info.created_at.as_deref().unwrap())
             .map_err(|e| e.to_string())?;
         assert_eq!(created_at.timestamp(), 1_714_557_600);
+        let (lat, lon) = info.location.ok_or("no location")?;
+        assert!((lat - 50.8476).abs() < 1e-9 && (lon - 4.352).abs() < 1e-9);
 
         fs::write(&path, b"not a video").map_err(|e| e.to_string())?;
         assert_eq!(read_video_info(&path), None);

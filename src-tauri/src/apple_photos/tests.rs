@@ -30,7 +30,8 @@ fn sample_library(dir: &Path) -> PathBuf {
     conn.execute_batch(&format!(
         "
         CREATE TABLE ZASSET (Z_PK INTEGER PRIMARY KEY, ZUUID TEXT, ZDIRECTORY TEXT, ZFILENAME TEXT,
-          ZDATECREATED REAL, ZFAVORITE INTEGER, ZHIDDEN INTEGER, ZTRASHEDSTATE INTEGER, ZKIND INTEGER);
+          ZDATECREATED REAL, ZFAVORITE INTEGER, ZHIDDEN INTEGER, ZTRASHEDSTATE INTEGER, ZKIND INTEGER,
+          ZLATITUDE REAL, ZLONGITUDE REAL);
         CREATE TABLE ZADDITIONALASSETATTRIBUTES (Z_PK INTEGER PRIMARY KEY, ZASSET INTEGER,
           ZORIGINALFILENAME TEXT, ZTITLE TEXT, ZTIMEZONEOFFSET INTEGER, ZASSETDESCRIPTION INTEGER);
         CREATE TABLE ZASSETDESCRIPTION (Z_PK INTEGER PRIMARY KEY, ZASSETATTRIBUTES INTEGER, ZLONGDESCRIPTION TEXT);
@@ -41,10 +42,10 @@ fn sample_library(dir: &Path) -> PathBuf {
         CREATE TABLE Z_28ASSETS (Z_28ALBUMS INTEGER, Z_3ASSETS INTEGER, Z_FOK_3ASSETS INTEGER);
 
         INSERT INTO ZASSET VALUES
-          (1, 'UUID-1', 'A', 'UUID-1.jpeg', {date}, 1, 0, 0, 0),
-          (2, 'UUID-2', 'B', 'UUID-2.mov', {date}, 0, 1, 0, 1),
-          (3, 'UUID-3', 'C', 'UUID-3.jpeg', {date}, 0, 0, 1, 0),
-          (4, 'UUID-4', 'D', 'UUID-4.heic', {date}, 0, 0, 0, 0);
+          (1, 'UUID-1', 'A', 'UUID-1.jpeg', {date}, 1, 0, 0, 0, 48.8566, 2.3522),
+          (2, 'UUID-2', 'B', 'UUID-2.mov', {date}, 0, 1, 0, 1, -180.0, -180.0),
+          (3, 'UUID-3', 'C', 'UUID-3.jpeg', {date}, 0, 0, 1, 0, -180.0, -180.0),
+          (4, 'UUID-4', 'D', 'UUID-4.heic', {date}, 0, 0, 0, 0, -180.0, -180.0);
         INSERT INTO ZADDITIONALASSETATTRIBUTES VALUES
           (11, 1, 'IMG_0001.JPG', 'Sunset', 7200, 21),
           (12, 2, 'IMG_0002.MOV', NULL, NULL, NULL),
@@ -103,6 +104,8 @@ fn reads_catalog_metadata() -> Result<(), String> {
     assert_eq!(first.keywords, vec!["Beach".to_string(), "Family".to_string()]);
     assert_eq!(first.albums, vec!["Trips / Italy".to_string()], "trashed and smart albums are ignored");
     assert_eq!(library.assets[1].media_type, "video");
+    assert_eq!(first.location, Some((48.8566, 2.3522)));
+    assert_eq!(library.assets[1].location, None, "-180 means unknown");
 
     assert_eq!(
         library.summary(),
@@ -123,6 +126,7 @@ fn reads_catalog_metadata() -> Result<(), String> {
 
 #[test]
 fn imports_files_metadata_and_albums() -> Result<(), String> {
+    crate::places::tests::install_fixture();
     let mut fx = fixture();
     let library = read(&fx.photos)?;
     let report = import(&mut fx.conn, &fx.root, &library, &ALL, true, |_, _| {})?;
@@ -138,6 +142,7 @@ fn imports_files_metadata_and_albums() -> Result<(), String> {
     assert_eq!(photo.title.as_deref(), Some("Sunset"));
     assert_eq!(photo.caption.as_deref(), Some("Last evening in Rome"));
     assert_eq!(photo.keywords, vec!["Beach".to_string(), "Family".to_string()]);
+    assert_eq!(photo.place_name.as_deref(), Some("Paris"));
     assert_eq!(assets::count(&fx.conn, &AssetQuery::scope(AssetScope::Hidden))?, 1);
 
     let album = albums::list(&fx.conn)?.into_iter().find(|a| a.name == "Trips / Italy").unwrap();
