@@ -5,6 +5,7 @@ mod assets;
 mod commands;
 mod config;
 mod db;
+mod events;
 mod export;
 mod faces;
 mod fts;
@@ -107,6 +108,8 @@ pub fn run() {
             commands::remove_face_from_person,
             commands::name_face,
             commands::delete_face_data,
+            commands::list_events,
+            commands::rename_event,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

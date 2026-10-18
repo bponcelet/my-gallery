@@ -67,6 +67,13 @@ impl QuerySql {
                     format!("{VISIBLE} AND a.id IN (SELECT asset_id FROM faces WHERE person_id = :person_id)"),
                 )
             }
+            AssetScope::Event { event_id } => {
+                params.push((":event_id", Value::Integer(event_id)));
+                timeline(
+                    "assets a",
+                    format!("{VISIBLE} AND a.id IN (SELECT asset_id FROM event_assets WHERE event_id = :event_id)"),
+                )
+            }
             AssetScope::Deleted => ("assets a", "a.deleted_at IS NOT NULL".into(), "a.deleted_at", true),
         };
         match query.filter {
@@ -783,6 +790,7 @@ pub fn purge_deleted(
         for table_sql in [
             "DELETE FROM face_rejections WHERE face_id IN (SELECT id FROM faces WHERE asset_id = ?1)",
             "DELETE FROM faces WHERE asset_id = ?1",
+            "DELETE FROM event_assets WHERE asset_id = ?1",
             "DELETE FROM asset_variants WHERE asset_id = ?1",
             "DELETE FROM album_assets WHERE asset_id = ?1",
             "DELETE FROM asset_keywords WHERE asset_id = ?1",

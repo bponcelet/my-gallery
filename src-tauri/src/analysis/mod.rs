@@ -23,7 +23,7 @@ use tauri::{Emitter, Manager};
 
 use crate::{
     config::{self, Settings},
-    db, faces, media, places, semantic, storage,
+    db, events, faces, media, places, semantic, storage,
 };
 
 /// Background runs happen at least this often.
@@ -284,6 +284,7 @@ fn run_once(app: &tauri::AppHandle, engine: &AnalysisEngine) -> Result<AnalysisS
     };
     let mut changed = places::locate_pending(&mut conn, &root, |done, total| progress("places", done, total))?.succeeded;
     let still_allowed = || config::settings(app).map(|settings| blocked(&settings).is_none()).unwrap_or(false);
+    let mut stopped = false;
     for analyzer in &analyzers {
         let kind = analyzer.kind();
         let run = run_analyzer(&mut conn, &root, analyzer.as_ref(), &still_allowed, |done, total| {
@@ -294,8 +295,13 @@ fn run_once(app: &tauri::AppHandle, engine: &AnalysisEngine) -> Result<AnalysisS
             analyzer.finish(&mut conn)?;
         }
         if run.stopped {
+            stopped = true;
             break;
         }
+    }
+    // Events use places and content, so they come last.
+    if !stopped && events::refresh(&mut conn, &config::models_dir(app)?, &settings)? {
+        changed += 1;
     }
     let settings = config::settings(app)?;
     let state = blocked(&settings).unwrap_or("idle");

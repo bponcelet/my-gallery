@@ -19,7 +19,7 @@ Status: draft, 2026-10-18. Covers the "intelligence" features that build on each
 | A | i18n + Language setting; GPS extraction and offline place names; model manager (download, checksum, license display); background analysis queue — **done** | — |
 | B | ONNX Runtime; content search (multilingual CLIP) — **done** (scene tags moved to D) | A |
 | C | Faces and People — **done** (review suggestions, birthdays and contacts later) | A |
-| D | Events | A (time, places), B (scene tags), C (people) |
+| D | Events — **done** (merge/split and trips later) | A (time, places), B (scene tags), C (people) |
 | E | Sharing (WhatsApp, drive export, groups, automation setting) | C, D |
 
 ## 3. Step A — foundations
@@ -71,10 +71,14 @@ Status: draft, 2026-10-18. Covers the "intelligence" features that build on each
 
 ## 6. Step D — events
 
-- **Segmentation:** sort by capture time; split where the gap exceeds an adaptive threshold (larger than the typical gap of the surrounding photos, bounded between 2 and 12 hours), and where the place changes by more than a few kilometers. Keep groups of at least N photos.
-- **Labelling:** title from people, scene tags and place, e.g. "Emma's birthday · 12 May 2026" (person birthday + cake/candles tags), "Weekend in Annecy", "Beach day". Titles are generated in the active language.
-- **Schema:** `events (id, title, title_is_custom, start_at, end_at, place_id, kind)`, `event_assets`.
-- **UI:** Events view (cards like Months), event detail with people present; rename, merge, split, remove photos; regenerated events never override user edits.
+- **Segmentation** (`events::refresh`, at the end of each analysis run when the library changed — a signature of visible items, dates, places and embeddings): visible items sorted by capture time (offset-aware); a new event starts after a gap of more than 3 h, or more than 1 h when the next photo is more than 30 km away; events need at least 5 photos. On the real library (380 photos) 3, 4 and 6 h gave the same 5 events; 2 h split a day out in two.
+- **Kind** (when content search is on): the event's average CLIP image embedding is compared with 24 prompts ("a photo of a birthday party with a cake and candles", beach, hiking, waterfall, wildlife, restaurant…); the best kind is kept when it scores ≥ 0.04 above the average kind. Real events scored +0.064 to +0.129 (waterfall, wildlife). The cover is the photo closest to the average (the middle photo without embeddings). Scene tags per photo were not needed.
+- **Place:** the most frequent named place of the event's photos. **People:** named, visible people in the event, most present first (read when listing).
+- **Titles** are composed by the UI in the app language: user title, else "Kind · Place", the kind, the place, or the date — e.g. "Animaux sauvages · Ubud". Dates use the capture's wall-clock day.
+- **Stability:** a rebuilt event takes over the old event it overlaps by at least half, keeping its id and user title.
+- **Schema v10:** `events (title, kind, place_id, start_at, end_at, cover_asset_id, asset_count)`, `event_assets`, `meta` (derived-data state).
+- **UI:** Events in the sidebar: cards by year with cover, title, dates, count and people; an event page shows its photos with Rename and Automatic Title.
+- **Later:** merge/split events and remove photos from an event, multi-day trips ("Weekend in Annecy"), birthdays for "Emma's birthday" titles.
 
 ## 7. Step E — sharing
 

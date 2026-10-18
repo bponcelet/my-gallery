@@ -125,6 +125,11 @@ pub fn unload() {
     *QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// Embedding of a text in the image space (e.g. event kind prompts).
+pub fn embed_text(models_dir: &Path, text: &str) -> Result<Vec<f32>, String> {
+    text_encoder(models_dir)?.embed(text)
+}
+
 fn query_embedding(models_dir: &Path, text: &str) -> Result<Arc<Vec<f32>>, String> {
     let key = text.trim().to_lowercase();
     if let Some(found) = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|c| c.get(&key)) {

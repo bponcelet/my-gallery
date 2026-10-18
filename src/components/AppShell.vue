@@ -37,6 +37,7 @@ const navigation = computed(() => [
     label: t("nav.sectionLibrary"),
     items: [
       { label: t("nav.photos"), to: "/library" },
+      { label: t("nav.events"), to: "/events" },
       { label: t("nav.favorites"), to: "/favorites" },
       ...(settings.value.people ? [{ label: t("nav.people"), to: "/people" }] : []),
       { label: t("nav.imports"), to: "/imports" },

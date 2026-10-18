@@ -20,6 +20,7 @@ use crate::{
     model_store::{self, ModelDownloads, ModelInfo, ModelProgress},
     semantic,
     faces::{self, AssetFace, PersonSummary},
+    events::{self, EventSummary},
     models::{
         AlbumSummary, AssetNeighbors, AssetQuery, AssetSummary, AssetTile, DateAdjustment,
         Granularity, ImportCandidate, ImportOptions, ImportProgress, ImportScanResult, ImportStatus,
@@ -686,6 +687,22 @@ pub async fn delete_face_data(app: tauri::AppHandle, library_path: String) -> Re
     .await
 }
 
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+#[tauri::command(async)]
+pub fn list_events(library_path: String) -> Result<Vec<EventSummary>, String> {
+    let root = PathBuf::from(library_path);
+    events::list(&db::open(&root)?, &root)
+}
+
+/// Sets an event's title; `null` or empty restores the automatic title.
+#[tauri::command(async)]
+pub fn rename_event(library_path: String, event_id: i64, title: Option<String>) -> Result<(), String> {
+    events::rename(&db::open(&PathBuf::from(library_path))?, event_id, title.as_deref())
+}
+
 #[tauri::command(async)]
 pub fn cancel_model_download(downloads: State<'_, ModelDownloads>, model_id: String) {
     downloads.cancel(&model_id);
@@ -697,5 +714,6 @@ pub fn delete_model(app: tauri::AppHandle, model_id: String) -> Result<(), Strin
     // Loaded models keep their files open (and locked on Windows).
     semantic::unload();
     faces::unload();
+    events::unload();
     model_store::remove(&config::models_dir(&app)?, spec)
 }

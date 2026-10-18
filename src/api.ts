@@ -12,7 +12,8 @@ export type AssetScope =
   | { kind: "hidden" }
   | { kind: "deleted" }
   | { kind: "import"; import_id: number }
-  | { kind: "person"; person_id: number };
+  | { kind: "person"; person_id: number }
+  | { kind: "event"; event_id: number };
 
 export type MediaFilter = "all" | "favorites" | "photos" | "videos" | "offloaded" | "not_backed_up";
 
@@ -167,6 +168,22 @@ export type PersonSummary = {
   hidden: boolean;
 };
 
+export type EventSummary = {
+  id: number;
+  /** User title; otherwise composed from kind, place and date. */
+  title: string | null;
+  kind: string | null;
+  place_name: string | null;
+  country_code: string | null;
+  start_at: string;
+  end_at: string;
+  asset_count: number;
+  cover_path: string | null;
+  cover_version: number;
+  /** Named people in the event, most present first. */
+  people: string[];
+};
+
 export type AssetFace = {
   id: number;
   person_id: number | null;
@@ -312,7 +329,9 @@ export function queryKey(query: AssetQuery): string {
         ? `import:${scope.import_id}`
         : scope.kind === "person"
           ? `person:${scope.person_id}`
-          : scope.kind;
+          : scope.kind === "event"
+            ? `event:${scope.event_id}`
+            : scope.kind;
   return [scopePart, query.filter ?? "all", query.search ?? "", query.newest_first ? "desc" : "asc"].join("|");
 }
 
@@ -447,6 +466,10 @@ export const api = {
   nameFace: (libraryPath: string, faceId: number, name: string) =>
     invoke<number>("name_face", { libraryPath, faceId, name }),
   deleteFaceData: (libraryPath: string) => invoke<Settings>("delete_face_data", { libraryPath }),
+  listEvents: (libraryPath: string) => invoke<EventSummary[]>("list_events", { libraryPath }),
+  /** `null` restores the automatic title. */
+  renameEvent: (libraryPath: string, eventId: number, title: string | null) =>
+    invoke<void>("rename_event", { libraryPath, eventId, title }),
   storageSummary: (libraryPath: string) =>
     invoke<StorageSummary>("storage_summary", { libraryPath }),
   setOffload: (libraryPath: string, assetIds: number[], offload: boolean) =>

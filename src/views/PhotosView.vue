@@ -35,6 +35,7 @@ import { formatDate, formatGroupLabel } from "../format";
 import { t } from "../i18n";
 import { albums, libraryPath, libraryVersion } from "../stores/library";
 import { namePerson, people, refreshPeople } from "../stores/people";
+import { eventDates, eventPeople, eventTitle, events, refreshEvents, renameEvent, resetEventTitle } from "../stores/events";
 import { browseQuery, browseReturnPath } from "../stores/selection";
 import { MAX_TILE_SIZE, MIN_TILE_SIZE, settings, updateSettings } from "../stores/settings";
 import { libraryMode, selectAllRequests, type LibraryMode as ViewMode } from "../stores/view";
@@ -56,6 +57,8 @@ const scope = computed<AssetScope | null>(() => {
       return Number.isNaN(routeId.value) ? null : { kind: "import", import_id: routeId.value };
     case "person":
       return Number.isNaN(routeId.value) ? null : { kind: "person", person_id: routeId.value };
+    case "event":
+      return Number.isNaN(routeId.value) ? null : { kind: "event", event_id: routeId.value };
     default:
       return { kind: scopeKind.value } as AssetScope;
   }
@@ -68,10 +71,15 @@ const person = computed(() =>
   scopeKind.value === "person" ? people.value.find((item) => item.id === routeId.value) : undefined
 );
 watch(scopeKind, (kind) => kind === "person" && void refreshPeople(), { immediate: true });
+const event = computed(() =>
+  scopeKind.value === "event" ? events.value.find((item) => item.id === routeId.value) : undefined
+);
+watch(scopeKind, (kind) => kind === "event" && void refreshEvents(), { immediate: true });
 const importLabel = ref("");
 const title = computed(() => {
   if (scopeKind.value === "album") return album.value?.name ?? t("photos.album");
   if (scopeKind.value === "person") return person.value?.name ?? t("people.unnamedPerson");
+  if (scopeKind.value === "event") return event.value ? eventTitle(event.value) : t("events.event");
   if (scopeKind.value === "import") return importLabel.value || t("photos.import");
   return t((route.meta.titleKey as string | undefined) ?? "nav.library");
 });
@@ -301,6 +309,9 @@ onBeforeUnmount(() => {
             {{ $t(`photos.modes.${option}`) }}
           </button>
         </div>
+        <div v-else-if="event" class="import-subtitle">
+          {{ [eventDates(event), eventPeople(event)].filter(Boolean).join(" · ") }}
+        </div>
         <div v-else-if="isDeleted" class="import-subtitle">
           {{ $t("photos.retention", { days: settings.deleted_retention_days }) }}
         </div>
@@ -318,6 +329,10 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="topbar-right">
+        <template v-if="event">
+          <button class="ghost" @click="renameEvent(event)">{{ $t("common.rename") }}</button>
+          <button v-if="event.title" class="ghost" @click="resetEventTitle(event)">{{ $t("events.autoTitle") }}</button>
+        </template>
         <template v-if="person">
           <button class="ghost" @click="namePerson(person)">
             {{ person.name ? $t("common.rename") : $t("people.addName") }}

@@ -11,7 +11,7 @@ use std::{collections::HashSet, fs, path::Path, time::Duration};
 use crate::{fts, media, storage};
 
 pub const DB_FILE: &str = "library.sqlite";
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 const BACKUPS_DIR: &str = "backups";
 
 /// Opens (creating if needed) the database of a library and migrates it.
@@ -91,6 +91,7 @@ fn migrate(conn: &Connection, library_root: &Path) -> Result<(), String> {
             7 => migrate_v7_analysis(&tx)?,
             8 => migrate_v8_embeddings(&tx)?,
             9 => migrate_v9_people(&tx)?,
+            10 => migrate_v10_events(&tx)?,
             _ => return Err(format!("Unknown schema version {next}")),
         }
         tx.execute_batch(&format!("PRAGMA user_version = {next}"))
@@ -454,6 +455,33 @@ fn migrate_v9_people(conn: &Connection) -> Result<(), String> {
         ",
     )
     .map_err(|e| format!("Add people tables: {e}"))
+}
+
+/// Automatic events and a key/value table for derived-data state.
+fn migrate_v10_events(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS events (
+          id INTEGER PRIMARY KEY,
+          title TEXT,
+          kind TEXT,
+          place_id INTEGER,
+          start_at TEXT NOT NULL,
+          end_at TEXT NOT NULL,
+          cover_asset_id INTEGER,
+          asset_count INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS event_assets (
+          event_id INTEGER NOT NULL,
+          asset_id INTEGER NOT NULL,
+          PRIMARY KEY (event_id, asset_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_event_assets_asset ON event_assets(asset_id);
+        CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+        ",
+    )
+    .map_err(|e| format!("Add events tables: {e}"))
 }
 
 /// Random-enough identifier (hex) without an extra dependency.
