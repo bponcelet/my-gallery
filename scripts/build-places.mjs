@@ -13,6 +13,11 @@ import { fileURLToPath } from "node:url";
 
 /** App languages: keep in sync with src/i18n.ts. */
 const LANGUAGES = ["en", "fr"];
+/**
+ * Feature codes left out: city sections ("Paris 16 Passy", "Times Square")
+ * would hide the city, and historical, abandoned or destroyed places.
+ */
+const SKIPPED_FEATURES = new Set(["PPLX", "PPLH", "PPLQ", "PPLW", "PPLCH"]);
 
 const input = process.argv[2];
 if (!input) {
@@ -30,9 +35,9 @@ for await (const line of lines) {
   // feature code, country code, cc2, admin1..4, population, …
   const fields = line.split("\t");
   if (fields.length < 15) continue;
-  const [id, name, , , latitude, longitude, , , country] = fields;
+  const [id, name, , , latitude, longitude, , featureCode, country] = fields;
   const population = fields[14];
-  if (!id || !name || !country) continue;
+  if (!id || !name || !country || SKIPPED_FEATURES.has(featureCode)) continue;
   const clean = (text) => text.replace(/[\t\r\n]/g, " ");
   // 5 decimals is about 1 m: plenty for naming the nearest city.
   const round = (value) => Number(value).toFixed(5);

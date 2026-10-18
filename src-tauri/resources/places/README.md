@@ -5,6 +5,9 @@ GeoNames `cities1000` dump (https://download.geonames.org/export/dump/), license
 CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Attribution is shown in
 Settings › Advanced.
 
+The bundled files were built from the dump of 2026-10-18 (161,752 places; city
+sections such as "Paris 16 Passy" and historical places are left out).
+
 ```bash
 node scripts/build-places.mjs path/to/cities1000.txt
 ```

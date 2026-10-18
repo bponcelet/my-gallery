@@ -27,6 +27,15 @@ pub struct Place {
     pub country_code: String,
     pub latitude: f64,
     pub longitude: f64,
+    pub population: u64,
+}
+
+impl Place {
+    /// Rough radius of the built-up area, growing with the population:
+    /// about 7 km for Paris, 12 km for New York, 1 km for a town of 30,000.
+    fn urban_radius_km(&self) -> f64 {
+        0.02 * (self.population as f64).powf(0.4)
+    }
 }
 
 pub struct Geocoder {
@@ -59,6 +68,7 @@ impl Geocoder {
                     country_code: fields.next()?.to_string(),
                     latitude: fields.next()?.parse().ok()?,
                     longitude: fields.next()?.parse().ok()?,
+                    population: fields.next().and_then(|p| p.parse().ok()).unwrap_or(0),
                 })
             })
             .collect();
@@ -93,10 +103,14 @@ impl Geocoder {
         self.places.len()
     }
 
-    /// Nearest place within [`MAX_DISTANCE_KM`].
-    pub fn nearest(&self, latitude: f64, longitude: f64) -> Option<&Place> {
+    /// The place a photo was taken in: the largest city whose built-up area
+    /// contains the point (so the Eiffel Tower is in "Paris", not in the
+    /// "Paris 16 Passy" district), else the nearest place within
+    /// [`MAX_DISTANCE_KM`].
+    pub fn place_at(&self, latitude: f64, longitude: f64) -> Option<&Place> {
         let (cell_lat, cell_lon) = cell(latitude, longitude);
-        let mut best: Option<(f64, &Place)> = None;
+        let mut nearest: Option<(f64, &Place)> = None;
+        let mut city: Option<&Place> = None;
         // 1° of latitude is ~111 km, so neighbouring cells cover 50 km
         // except near the poles, where photos are rare.
         for dlat in -1..=1 {
@@ -105,13 +119,16 @@ impl Geocoder {
                 for &index in indexes {
                     let place = &self.places[index];
                     let distance = haversine_km(latitude, longitude, place.latitude, place.longitude);
-                    if distance <= MAX_DISTANCE_KM && best.is_none_or(|(d, _)| distance < d) {
-                        best = Some((distance, place));
+                    if distance <= MAX_DISTANCE_KM && nearest.is_none_or(|(d, _)| distance < d) {
+                        nearest = Some((distance, place));
+                    }
+                    if distance <= place.urban_radius_km() && city.is_none_or(|c| place.population > c.population) {
+                        city = Some(place);
                     }
                 }
             }
         }
-        best.map(|(_, place)| place)
+        city.or(nearest.map(|(_, place)| place))
     }
 
     pub fn country_names(&self, code: &str) -> &str {
@@ -163,7 +180,7 @@ pub fn assign_place(conn: &Connection, asset_id: i64, latitude: f64, longitude: 
     let Some(geocoder) = geocoder() else {
         return Ok(None);
     };
-    let Some(place) = geocoder.nearest(latitude, longitude) else {
+    let Some(place) = geocoder.place_at(latitude, longitude) else {
         return Ok(None);
     };
     conn.execute(
@@ -282,10 +299,10 @@ pub mod tests {
         let geocoder = Geocoder::parse(CITIES, COUNTRIES);
         assert_eq!(geocoder.len(), 4);
         // Ixelles, a few km from central Brussels.
-        assert_eq!(geocoder.nearest(50.8333, 4.3667).unwrap().name, "Brussels");
-        assert_eq!(geocoder.nearest(51.2, 4.42).unwrap().name, "Antwerpen");
-        assert_eq!(geocoder.nearest(10.5, -66.9).unwrap().country_code, "VE");
-        assert!(geocoder.nearest(0.0, -30.0).is_none(), "middle of the Atlantic");
+        assert_eq!(geocoder.place_at(50.8333, 4.3667).unwrap().name, "Brussels");
+        assert_eq!(geocoder.place_at(51.2, 4.42).unwrap().name, "Antwerpen");
+        assert_eq!(geocoder.place_at(10.5, -66.9).unwrap().country_code, "VE");
+        assert!(geocoder.place_at(0.0, -30.0).is_none(), "middle of the Atlantic");
         assert_eq!(geocoder.country_names("BE"), "Belgium Belgique");
     }
 
@@ -317,8 +334,50 @@ pub mod tests {
     }
 
     #[test]
+    fn cities_win_over_their_districts_and_suburbs() {
+        let cities = "2988507\tParis\tFR\t48.85341\t2.3488\t2138551\n\
+2988394\tParis 16 Passy\tFR\t48.8637\t2.27\t159386\n\
+2970153\tVersailles\tFR\t48.80359\t2.13424\t85416\n\
+3013627\tGuyancourt\tFR\t48.77334\t2.07393\t28688\n";
+        let geocoder = Geocoder::parse(cities, "");
+        // Eiffel Tower: nearer to the Passy district, but inside Paris.
+        assert_eq!(geocoder.place_at(48.8584, 2.2945).unwrap().name, "Paris");
+        // Palace of Versailles: outside Paris, inside Versailles.
+        assert_eq!(geocoder.place_at(48.8049, 2.1204).unwrap().name, "Versailles");
+        // Countryside between towns: the nearest one.
+        assert_eq!(geocoder.place_at(48.765, 2.06).unwrap().name, "Guyancourt");
+    }
+
+    #[test]
     fn distance_is_great_circle() {
         let brussels_paris = haversine_km(50.85045, 4.34878, 48.85341, 2.3488);
         assert!((brussels_paris - 264.0).abs() < 2.0, "{brussels_paris}");
+    }
+}
+
+#[cfg(test)]
+mod real_data {
+    use super::*;
+
+    /// Names well-known spots with the bundled data (skipped if it is missing).
+    #[test]
+    fn names_known_places_with_bundled_data() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/places");
+        let Ok(geocoder) = Geocoder::load(&dir) else { return };
+        for (lat, lon, expected) in [
+            (48.8584, 2.2945, "Paris"),            // Eiffel Tower
+            (48.8606, 2.3376, "Paris"),            // Louvre
+            (48.8049, 2.1204, "Versailles"),       // Palace of Versailles
+            (50.8467, 4.3525, "Brussels"),         // Grand-Place
+            (51.2194, 4.4025, "Antwerp"),          // Grote Markt
+            (40.7580, -73.9855, "New York City"),  // Times Square
+            (40.7357, -74.1724, "Newark"),         // Newark, near New York
+            (35.6595, 139.7005, "Tokyo"),          // Shibuya crossing
+            (-8.5069, 115.2625, "Ubud"),           // Ubud, Bali
+            (-8.3405, 116.0390, "Gili Trawangan"), // Lombok islands
+        ] {
+            let place = geocoder.place_at(lat, lon).map(|p| p.name.as_str());
+            assert_eq!(place, Some(expected), "{lat}, {lon}");
+        }
     }
 }
