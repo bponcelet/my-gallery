@@ -17,6 +17,7 @@ export const settings = ref<Settings>({
   analysis_paused: false,
   analyze_on_battery: false,
   content_search: false,
+  people: false,
 });
 
 export async function loadSettings() {

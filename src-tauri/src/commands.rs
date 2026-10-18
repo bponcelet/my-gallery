@@ -19,6 +19,7 @@ use crate::{
     library,
     model_store::{self, ModelDownloads, ModelInfo, ModelProgress},
     semantic,
+    faces::{self, AssetFace, PersonSummary},
     models::{
         AlbumSummary, AssetNeighbors, AssetQuery, AssetSummary, AssetTile, DateAdjustment,
         Granularity, ImportCandidate, ImportOptions, ImportProgress, ImportScanResult, ImportStatus,
@@ -623,6 +624,68 @@ pub async fn download_model(app: tauri::AppHandle, model_id: String) -> Result<(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// People
+// ---------------------------------------------------------------------------
+
+#[tauri::command(async)]
+pub fn list_people(library_path: String) -> Result<Vec<PersonSummary>, String> {
+    let root = PathBuf::from(library_path);
+    faces::list_people(&db::open(&root)?, &root)
+}
+
+/// Names a person. If another person already has this name, nothing changes
+/// and that person's id is returned so the UI can offer to merge.
+#[tauri::command(async)]
+pub fn rename_person(library_path: String, person_id: i64, name: String) -> Result<Option<i64>, String> {
+    let conn = db::open(&PathBuf::from(library_path))?;
+    if let Some(existing) = faces::find_by_name(&conn, &name, Some(person_id))? {
+        return Ok(Some(existing));
+    }
+    faces::rename_person(&conn, person_id, &name)?;
+    Ok(None)
+}
+
+#[tauri::command(async)]
+pub fn merge_people(library_path: String, source_ids: Vec<i64>, target_id: i64) -> Result<(), String> {
+    faces::merge_people(&mut db::open(&PathBuf::from(library_path))?, &source_ids, target_id)
+}
+
+#[tauri::command(async)]
+pub fn set_person_hidden(library_path: String, person_id: i64, hidden: bool) -> Result<(), String> {
+    faces::set_person_hidden(&db::open(&PathBuf::from(library_path))?, person_id, hidden)
+}
+
+#[tauri::command(async)]
+pub fn list_asset_faces(library_path: String, asset_id: i64) -> Result<Vec<AssetFace>, String> {
+    let root = PathBuf::from(library_path);
+    faces::asset_faces(&db::open(&root)?, &root, asset_id)
+}
+
+#[tauri::command(async)]
+pub fn remove_face_from_person(library_path: String, face_id: i64) -> Result<(), String> {
+    faces::remove_face_from_person(&mut db::open(&PathBuf::from(library_path))?, face_id)
+}
+
+#[tauri::command(async)]
+pub fn name_face(library_path: String, face_id: i64, name: String) -> Result<i64, String> {
+    faces::name_face(&mut db::open(&PathBuf::from(library_path))?, face_id, &name)
+}
+
+/// Deletes all face data and turns People off.
+#[tauri::command]
+pub async fn delete_face_data(app: tauri::AppHandle, library_path: String) -> Result<Settings, String> {
+    blocking(move || {
+        let root = PathBuf::from(library_path);
+        let mut settings = config::settings(&app)?;
+        settings.people = false;
+        let settings = config::save_settings(&app, settings)?;
+        faces::delete_all(&db::open(&root)?, &root)?;
+        Ok(settings)
+    })
+    .await
+}
+
 #[tauri::command(async)]
 pub fn cancel_model_download(downloads: State<'_, ModelDownloads>, model_id: String) {
     downloads.cancel(&model_id);
@@ -633,5 +696,6 @@ pub fn delete_model(app: tauri::AppHandle, model_id: String) -> Result<(), Strin
     let spec = model_store::find(&model_id)?;
     // Loaded models keep their files open (and locked on Windows).
     semantic::unload();
+    faces::unload();
     model_store::remove(&config::models_dir(&app)?, spec)
 }

@@ -3,7 +3,7 @@
 //! belong to the computer, so they are neither bundled with the app nor kept
 //! in the library.
 
-use crate::semantic;
+use crate::{faces, semantic};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -39,6 +39,8 @@ pub const CATALOG: &[ModelSpec] = &[
     semantic::TEXT_MODEL,
     semantic::TOKENIZER,
     semantic::PROJECTION,
+    faces::DETECTOR_MODEL,
+    faces::RECOGNIZER_MODEL,
 ];
 
 #[derive(Serialize, Clone, Debug, PartialEq)]

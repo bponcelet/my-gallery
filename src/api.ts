@@ -11,7 +11,8 @@ export type AssetScope =
   | { kind: "raw" }
   | { kind: "hidden" }
   | { kind: "deleted" }
-  | { kind: "import"; import_id: number };
+  | { kind: "import"; import_id: number }
+  | { kind: "person"; person_id: number };
 
 export type MediaFilter = "all" | "favorites" | "photos" | "videos" | "offloaded" | "not_backed_up";
 
@@ -154,6 +155,28 @@ export type Settings = {
   analysis_paused: boolean;
   analyze_on_battery: boolean;
   content_search: boolean;
+  people: boolean;
+};
+
+export type PersonSummary = {
+  id: number;
+  name: string | null;
+  face_count: number;
+  asset_count: number;
+  crop_path: string | null;
+  hidden: boolean;
+};
+
+export type AssetFace = {
+  id: number;
+  person_id: number | null;
+  name: string | null;
+  /** Box in 0–1 coordinates of the displayed image. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  crop_path: string | null;
 };
 
 export type AnalysisStatus = {
@@ -287,7 +310,9 @@ export function queryKey(query: AssetQuery): string {
       ? `album:${scope.album_id}`
       : scope.kind === "import"
         ? `import:${scope.import_id}`
-        : scope.kind;
+        : scope.kind === "person"
+          ? `person:${scope.person_id}`
+          : scope.kind;
   return [scopePart, query.filter ?? "all", query.search ?? "", query.newest_first ? "desc" : "asc"].join("|");
 }
 
@@ -407,6 +432,21 @@ export const api = {
   downloadModel: (modelId: string) => invoke<void>("download_model", { modelId }),
   cancelModelDownload: (modelId: string) => invoke<void>("cancel_model_download", { modelId }),
   deleteModel: (modelId: string) => invoke<void>("delete_model", { modelId }),
+  listPeople: (libraryPath: string) => invoke<PersonSummary[]>("list_people", { libraryPath }),
+  /** Returns the id of another person with this name (nothing renamed), or null. */
+  renamePerson: (libraryPath: string, personId: number, name: string) =>
+    invoke<number | null>("rename_person", { libraryPath, personId, name }),
+  mergePeople: (libraryPath: string, sourceIds: number[], targetId: number) =>
+    invoke<void>("merge_people", { libraryPath, sourceIds, targetId }),
+  setPersonHidden: (libraryPath: string, personId: number, hidden: boolean) =>
+    invoke<void>("set_person_hidden", { libraryPath, personId, hidden }),
+  listAssetFaces: (libraryPath: string, assetId: number) =>
+    invoke<AssetFace[]>("list_asset_faces", { libraryPath, assetId }),
+  removeFaceFromPerson: (libraryPath: string, faceId: number) =>
+    invoke<void>("remove_face_from_person", { libraryPath, faceId }),
+  nameFace: (libraryPath: string, faceId: number, name: string) =>
+    invoke<number>("name_face", { libraryPath, faceId, name }),
+  deleteFaceData: (libraryPath: string) => invoke<Settings>("delete_face_data", { libraryPath }),
   storageSummary: (libraryPath: string) =>
     invoke<StorageSummary>("storage_summary", { libraryPath }),
   setOffload: (libraryPath: string, assetIds: number[], offload: boolean) =>

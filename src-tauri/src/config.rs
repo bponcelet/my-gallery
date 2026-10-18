@@ -33,6 +33,8 @@ pub struct Settings {
     pub analyze_on_battery: bool,
     /// Search photos by what they show (downloads the CLIP models).
     pub content_search: bool,
+    /// Recognize faces and group them into People (biometric data, off by default).
+    pub people: bool,
 }
 
 impl Default for Settings {
@@ -48,6 +50,7 @@ impl Default for Settings {
             analysis_paused: false,
             analyze_on_battery: false,
             content_search: false,
+            people: false,
         }
     }
 }

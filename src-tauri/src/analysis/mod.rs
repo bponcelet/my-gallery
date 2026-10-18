@@ -23,7 +23,7 @@ use tauri::{Emitter, Manager};
 
 use crate::{
     config::{self, Settings},
-    db, media, places, semantic, storage,
+    db, faces, media, places, semantic, storage,
 };
 
 /// Background runs happen at least this often.
@@ -81,11 +81,18 @@ pub trait Analyzer: Send + Sync {
     /// Analyzes one item and stores the results. An error is recorded on the
     /// item, which is not retried until the version changes.
     fn analyze(&self, conn: &Connection, root: &Path, item: &AnalysisItem) -> Result<(), String>;
+    /// Runs after items were analyzed (e.g. grouping faces into people).
+    fn finish(&self, _conn: &mut Connection) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Analyzers of the app, in run order.
 fn registered(models_dir: &Path) -> Vec<Box<dyn Analyzer>> {
-    vec![Box::new(semantic::ContentAnalyzer { models_dir: models_dir.to_path_buf() })]
+    vec![
+        Box::new(semantic::ContentAnalyzer { models_dir: models_dir.to_path_buf() }),
+        Box::new(faces::FaceAnalyzer { models_dir: models_dir.to_path_buf() }),
+    ]
 }
 
 const PENDING_FROM: &str = "FROM assets a
@@ -283,6 +290,9 @@ fn run_once(app: &tauri::AppHandle, engine: &AnalysisEngine) -> Result<AnalysisS
             progress(kind, done, total)
         })?;
         changed += run.analyzed;
+        if run.analyzed > 0 {
+            analyzer.finish(&mut conn)?;
+        }
         if run.stopped {
             break;
         }

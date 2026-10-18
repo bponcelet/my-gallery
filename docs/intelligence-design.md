@@ -18,7 +18,7 @@ Status: draft, 2026-10-18. Covers the "intelligence" features that build on each
 |---|---|---|
 | A | i18n + Language setting; GPS extraction and offline place names; model manager (download, checksum, license display); background analysis queue — **done** | — |
 | B | ONNX Runtime; content search (multilingual CLIP) — **done** (scene tags moved to D) | A |
-| C | Faces and People | A |
+| C | Faces and People — **done** (review suggestions, birthdays and contacts later) | A |
 | D | Events | A (time, places), B (scene tags), C (people) |
 | E | Sharing (WhatsApp, drive export, groups, automation setting) | C, D |
 
@@ -60,11 +60,14 @@ Status: draft, 2026-10-18. Covers the "intelligence" features that build on each
 
 ## 5. Step C — people
 
-- **Models:** YuNet face detector (MIT) + SFace face recognizer (Apache 2.0), from the OpenCV model zoo (ONNX).
-- **Pipeline:** detect faces on a 1024–2048 px image → align with the 5 landmarks → 128-d embedding → quality filter (size, blur, pose) → incremental clustering (cosine distance, agglomerative with a conservative threshold) → suggestions.
-- **Schema:** `faces (id, asset_id, box, landmarks, embedding, quality, person_id NULL, assignment: auto|confirmed|rejected)`, `people (id, name, key_face_id, birthday, contact, hidden)`, `person_groups (id, name)` + membership.
-- **UI (like Photos):** People view with key photos; unnamed clusters to name; "Is this Emma?" review; merge, split, "Not this person", remove face; search and filter by person; birthday and contact fields.
-- **Privacy (biometric data under GDPR):** off by default; enabling explains what is computed and that it stays on the device; "Delete all face data"; face data is excluded from storage-target backups and database snapshots sent to targets.
+- **Models** (setting *People*, off by default; 39 MB downloaded once from the OpenCV model zoo pinned to commit `47534e2`, checked by SHA-256): YuNet 2023mar face detector (MIT) and SFace 2021dec recognizer (Apache 2.0), both run with ONNX Runtime following OpenCV's `FaceDetectorYN` / `FaceRecognizerSF`.
+- **Pipeline** (analyzer `faces`, version 1): best local image at 1600 px → YuNet at 640 px on the whole image, plus 2×2 overlapping tiles of a 1280 px version for large images (small faces in group photos), merged with non-maximum suppression → faces with score ≥ 0.9 and at least 40 px → 5-landmark similarity alignment to the 112×112 ArcFace template → SFace 128-d embedding (stored as f16) + a 160 px crop in `faces/` of the library.
+- **Tuning** (ignored test `faces::eval`, 380 real photos, 48 detected faces): at score ≥ 0.8 YuNet also finds monkey faces (0.83–0.88), so the threshold is YuNet's usual 0.9 (people scored 0.90–0.94). Clustering at cosine 0.4 merged two different people; 0.45 and 0.5 separated them. Detection takes ~60 ms per photo and embedding ~7 ms per face in a release build.
+- **Grouping** (`organize`, after each analysis run): a new face joins the person whose average face is ≥ 0.5 similar (unless the user removed it from that person); remaining faces are linked at ≥ 0.5, strongest links first, and two groups merge only if their average faces are ≥ 0.45 similar (prevents chains of look-alikes); groups of ≥ 3 faces become unnamed people.
+- **Schema v9:** `faces (asset_id, box 0–1, score, embedding, crop_key, person_id, confirmed)`, `people (name, key_face_id, hidden)`, `face_rejections (face_id, person_id)`.
+- **UI:** People in the sidebar (when on) with named people, then unnamed ones (Add Name), hidden people; a person's page shows their photos (rename there); naming someone with an existing name offers to merge; Info panel lists the faces of a photo with their names, Add Name and "Not <name>"; searching a name (start of any word) finds that person's photos.
+- **Privacy:** off by default with an explanation; Settings › Analysis › Delete All Face Data removes faces, people, corrections and crops and turns People off; names are not in the text index; snapshots copied to storage targets have all face tables emptied and are vacuumed (tested: the name is absent from the file).
+- **Later:** "Is this Emma?" review of uncertain faces, key photo choice, face boxes on the photo, birthdays and contacts (Step E), re-analysis keeping user corrections when the model version changes.
 
 ## 6. Step D — events
 

@@ -86,6 +86,42 @@ async function analyzeNow() {
 }
 
 const searchModels = featureModels("search");
+const faceModels = featureModels("faces");
+
+async function setPeople(enabled: boolean) {
+  await updateSettings({ people: enabled });
+  if (!enabled) return;
+  try {
+    await downloadFeatureModels("faces");
+    status.value = t("settings.analysis.peopleReady");
+  } catch (error) {
+    status.value = t("settings.analysis.downloadFailed", { name: t("settings.analysis.peopleTitle"), error: String(error) });
+  }
+}
+
+const faceModelsLine = computed(() => {
+  const state = faceModels.value;
+  if (state.models.length === 0) return "";
+  if (state.downloading) {
+    return t("settings.analysis.downloading", { done: formatFileSize(state.done), total: formatFileSize(state.total) });
+  }
+  if (state.installed) return t("settings.analysis.modelsReady");
+  return t("settings.analysis.modelsNeeded", { size: formatFileSize(state.total) });
+});
+
+async function deleteFaceData() {
+  const confirmed = await ask(t("settings.analysis.deleteFacesConfirm"), {
+    title: t("settings.analysis.deleteFaces"),
+    kind: "warning",
+    okLabel: t("common.delete"),
+    cancelLabel: t("common.cancel"),
+  });
+  if (!confirmed) return;
+  await withStatus(t("settings.analysis.deletingFaces"), async () => {
+    settings.value = await api.deleteFaceData(requireLibraryPath());
+    return t("settings.analysis.facesDeleted");
+  });
+}
 
 async function setContentSearch(enabled: boolean) {
   await updateSettings({ content_search: enabled });
@@ -451,6 +487,32 @@ function revealLibrary() {
         >
           {{ $t("settings.analysis.downloadModels") }}
         </button>
+      </section>
+      <section class="settings-card">
+        <h3>{{ $t("settings.analysis.peopleTitle") }}</h3>
+        <p class="settings-subtitle">{{ $t("settings.analysis.peopleText") }}</p>
+        <p class="settings-subtitle">{{ $t("settings.analysis.peoplePrivacy") }}</p>
+        <label class="option">
+          <input
+            type="checkbox"
+            :checked="settings.people"
+            :disabled="faceModels.downloading"
+            @change="setPeople(($event.target as HTMLInputElement).checked)"
+          />
+          {{ $t("settings.analysis.peopleOption") }}
+        </label>
+        <p v-if="settings.people && faceModelsLine" class="settings-subtitle">{{ faceModelsLine }}</p>
+        <progress v-if="faceModels.downloading" :value="faceModels.done" :max="Math.max(1, faceModels.total)"></progress>
+        <div class="detail-actions">
+          <button
+            v-if="settings.people && !faceModels.installed && !faceModels.downloading"
+            class="ghost"
+            @click="setPeople(true)"
+          >
+            {{ $t("settings.analysis.downloadModels") }}
+          </button>
+          <button class="ghost" :disabled="busy" @click="deleteFaceData">{{ $t("settings.analysis.deleteFaces") }}</button>
+        </div>
       </section>
       <section class="settings-card">
         <h3>{{ $t("settings.analysis.placesTitle") }}</h3>

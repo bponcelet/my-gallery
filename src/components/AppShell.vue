@@ -19,7 +19,7 @@ import {
   requireLibraryPath,
 } from "../stores/library";
 import { selectedIds } from "../stores/selection";
-import { loadSettings } from "../stores/settings";
+import { loadSettings, settings } from "../stores/settings";
 import { activityLabel, refreshStorage, syncStatus, watchSync } from "../stores/storage";
 import { analysisLabel, analysisStatus, watchAnalysis } from "../stores/analysis";
 
@@ -38,6 +38,7 @@ const navigation = computed(() => [
     items: [
       { label: t("nav.photos"), to: "/library" },
       { label: t("nav.favorites"), to: "/favorites" },
+      ...(settings.value.people ? [{ label: t("nav.people"), to: "/people" }] : []),
       { label: t("nav.imports"), to: "/imports" },
     ],
   },

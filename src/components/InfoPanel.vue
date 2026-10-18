@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { api, type AssetSummary } from "../api";
+import { api, fileSrc, type AssetFace, type AssetSummary } from "../api";
+import { nameFace, removeFace } from "../stores/people";
+import { settings } from "../stores/settings";
 import { openAdjustDate, setFavorite, setOffload } from "../composables/useActions";
 import { targets } from "../stores/storage";
 import { formatDate, formatDuration, formatFileSize } from "../format";
@@ -23,6 +25,22 @@ watch(
   },
   { immediate: true }
 );
+
+const faces = ref<AssetFace[]>([]);
+
+async function loadFaces() {
+  faces.value = libraryPath.value && settings.value.people ? await api.listAssetFaces(libraryPath.value, props.asset.id) : [];
+}
+watch(() => [props.asset.id, settings.value.people], loadFaces, { immediate: true });
+
+async function onNameFace(face: AssetFace) {
+  if (await nameFace(face)) await loadFaces();
+}
+
+async function onRemoveFace(face: AssetFace) {
+  await removeFace(face);
+  await loadFaces();
+}
 
 async function loadKnownKeywords() {
   if (libraryPath.value) {
@@ -165,6 +183,25 @@ const exposureLine = computed(() =>
       <div v-if="coordinates" class="info-muted">{{ coordinates }}</div>
     </div>
 
+    <div v-if="faces.length > 0" class="info-group">
+      <div class="info-label">{{ $t("info.people") }}</div>
+      <div v-for="face in faces" :key="face.id" class="info-face">
+        <img v-if="face.crop_path" :src="fileSrc(face.crop_path)" alt="" />
+        <router-link v-if="face.person_id && face.name" :to="`/people/${face.person_id}`" class="info-face-name">
+          {{ face.name }}
+        </router-link>
+        <button v-else class="link-button" @click="onNameFace(face)">{{ $t("people.addName") }}</button>
+        <button
+          v-if="face.person_id"
+          class="link-button muted"
+          :title="$t('people.notThisPerson')"
+          @click="onRemoveFace(face)"
+        >
+          {{ face.name ? $t("people.notName", { name: face.name }) : $t("people.notThisPerson") }}
+        </button>
+      </div>
+    </div>
+
     <div class="info-group">
       <div class="info-label">{{ $t("info.keywords") }}</div>
       <div class="keywords">
@@ -274,6 +311,39 @@ const exposureLine = computed(() =>
 .info-title {
   font-weight: 600;
   font-size: 15px;
+}
+
+.info-face {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.info-face img {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.info-face-name {
+  font-weight: 600;
+  color: #111827;
+}
+
+.link-button {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  color: #4338ca;
+  cursor: pointer;
+}
+
+.link-button.muted {
+  margin-left: auto;
+  color: #9ca3af;
 }
 
 .info-group {

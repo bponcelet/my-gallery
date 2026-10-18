@@ -34,6 +34,7 @@ import {
 import { formatDate, formatGroupLabel } from "../format";
 import { t } from "../i18n";
 import { albums, libraryPath, libraryVersion } from "../stores/library";
+import { namePerson, people, refreshPeople } from "../stores/people";
 import { browseQuery, browseReturnPath } from "../stores/selection";
 import { MAX_TILE_SIZE, MIN_TILE_SIZE, settings, updateSettings } from "../stores/settings";
 import { libraryMode, selectAllRequests, type LibraryMode as ViewMode } from "../stores/view";
@@ -53,6 +54,8 @@ const scope = computed<AssetScope | null>(() => {
       return Number.isNaN(routeId.value) ? null : { kind: "album", album_id: routeId.value };
     case "import":
       return Number.isNaN(routeId.value) ? null : { kind: "import", import_id: routeId.value };
+    case "person":
+      return Number.isNaN(routeId.value) ? null : { kind: "person", person_id: routeId.value };
     default:
       return { kind: scopeKind.value } as AssetScope;
   }
@@ -61,9 +64,14 @@ const scope = computed<AssetScope | null>(() => {
 const album = computed(() =>
   scopeKind.value === "album" ? albums.value.find((item) => item.id === routeId.value) : undefined
 );
+const person = computed(() =>
+  scopeKind.value === "person" ? people.value.find((item) => item.id === routeId.value) : undefined
+);
+watch(scopeKind, (kind) => kind === "person" && void refreshPeople(), { immediate: true });
 const importLabel = ref("");
 const title = computed(() => {
   if (scopeKind.value === "album") return album.value?.name ?? t("photos.album");
+  if (scopeKind.value === "person") return person.value?.name ?? t("people.unnamedPerson");
   if (scopeKind.value === "import") return importLabel.value || t("photos.import");
   return t((route.meta.titleKey as string | undefined) ?? "nav.library");
 });
@@ -310,6 +318,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="topbar-right">
+        <template v-if="person">
+          <button class="ghost" @click="namePerson(person)">
+            {{ person.name ? $t("common.rename") : $t("people.addName") }}
+          </button>
+        </template>
         <template v-if="album">
           <button class="ghost" @click="renameAlbum(album)">{{ $t("common.rename") }}</button>
           <button class="ghost" @click="onDeleteAlbum">{{ $t("nav.deleteAlbum") }}</button>

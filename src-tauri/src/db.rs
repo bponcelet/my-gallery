@@ -11,7 +11,7 @@ use std::{collections::HashSet, fs, path::Path, time::Duration};
 use crate::{fts, media, storage};
 
 pub const DB_FILE: &str = "library.sqlite";
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 const BACKUPS_DIR: &str = "backups";
 
 /// Opens (creating if needed) the database of a library and migrates it.
@@ -90,6 +90,7 @@ fn migrate(conn: &Connection, library_root: &Path) -> Result<(), String> {
             6 => migrate_v6_places(&tx)?,
             7 => migrate_v7_analysis(&tx)?,
             8 => migrate_v8_embeddings(&tx)?,
+            9 => migrate_v9_people(&tx)?,
             _ => return Err(format!("Unknown schema version {next}")),
         }
         tx.execute_batch(&format!("PRAGMA user_version = {next}"))
@@ -416,6 +417,43 @@ fn migrate_v8_embeddings(conn: &Connection) -> Result<(), String> {
         ",
     )
     .map_err(|e| format!("Add embeddings table: {e}"))
+}
+
+/// Faces (box, identity embedding, crop) grouped into people.
+fn migrate_v9_people(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS people (
+          id INTEGER PRIMARY KEY,
+          name TEXT,
+          key_face_id INTEGER,
+          hidden INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS faces (
+          id INTEGER PRIMARY KEY,
+          asset_id INTEGER NOT NULL,
+          x REAL NOT NULL,
+          y REAL NOT NULL,
+          width REAL NOT NULL,
+          height REAL NOT NULL,
+          score REAL NOT NULL,
+          embedding BLOB NOT NULL,
+          crop_key TEXT,
+          person_id INTEGER,
+          confirmed INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_faces_asset ON faces(asset_id);
+        CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(person_id);
+        CREATE TABLE IF NOT EXISTS face_rejections (
+          face_id INTEGER NOT NULL,
+          person_id INTEGER NOT NULL,
+          PRIMARY KEY (face_id, person_id)
+        );
+        ",
+    )
+    .map_err(|e| format!("Add people tables: {e}"))
 }
 
 /// Random-enough identifier (hex) without an extra dependency.

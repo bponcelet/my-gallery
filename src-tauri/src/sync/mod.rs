@@ -24,7 +24,7 @@ use std::{
 };
 use tauri::{Emitter, Manager};
 
-use crate::{config, db, media, storage, thumbnails};
+use crate::{config, db, faces, media, storage, thumbnails};
 use targets::Target;
 
 /// Background runs happen at least this often.
@@ -405,6 +405,11 @@ fn snapshot(conn: &Connection, target: &Target) -> Result<(), String> {
     let _ = fs::remove_file(&temp);
     conn.execute("VACUUM INTO ?1", [storage::path_string(&temp)])
         .map_err(|e| format!("Snapshot database: {e}"))?;
+    // Face data (biometric) never leaves this computer.
+    if let Err(err) = faces::strip_from_copy(&temp) {
+        let _ = fs::remove_file(&temp);
+        return Err(err);
+    }
     fs::rename(&temp, dir.join(&name)).map_err(|e| format!("Finish snapshot: {e}"))?;
 
     let mut snapshots: Vec<PathBuf> = fs::read_dir(&dir)

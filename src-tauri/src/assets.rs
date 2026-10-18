@@ -6,7 +6,7 @@ use rusqlite::{types::Value, Connection, OptionalExtension, Row, ToSql};
 use std::{fs, path::Path};
 
 use crate::{
-    fts, media,
+    faces, fts, media,
     models::{
         AssetCopy, AssetNeighbors, AssetQuery, AssetScope, AssetSummary, AssetTile, DateAdjustment,
         Granularity, MediaFilter, TimelineGroup,
@@ -60,6 +60,13 @@ impl QuerySql {
                 params.push((":import_id", Value::Integer(import_id)));
                 timeline("assets a", format!("{VISIBLE} AND a.import_id = :import_id"))
             }
+            AssetScope::Person { person_id } => {
+                params.push((":person_id", Value::Integer(person_id)));
+                timeline(
+                    "assets a",
+                    format!("{VISIBLE} AND a.id IN (SELECT asset_id FROM faces WHERE person_id = :person_id)"),
+                )
+            }
             AssetScope::Deleted => ("assets a", "a.deleted_at IS NOT NULL".into(), "a.deleted_at", true),
         };
         match query.filter {
@@ -74,19 +81,34 @@ impl QuerySql {
         let content_match = query.content_matches.as_ref().map(|ids| {
             serde_json::to_string(ids).unwrap_or_else(|_| "[]".into())
         });
-        const TEXT: &str = "a.id IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH :search)";
-        const CONTENT: &str = "a.id IN (SELECT value FROM json_each(:content))";
-        match (&text_match, &content_match) {
-            (Some(_), Some(_)) => filter.push_str(&format!(" AND ({TEXT} OR {CONTENT})")),
-            (Some(_), None) => filter.push_str(&format!(" AND {TEXT}")),
-            (None, Some(_)) => filter.push_str(&format!(" AND {CONTENT}")),
-            (None, None) => {}
-        }
+        // People are found by name (names are not in the text index, which
+        // may leave this computer in database snapshots).
+        let person_match = query
+            .search
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(|text| format!("{}%", text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")));
+        let mut clauses = Vec::new();
         if let Some(expression) = text_match {
+            clauses.push("a.id IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH :search)");
             params.push((":search", Value::Text(expression)));
         }
         if let Some(ids) = content_match {
+            clauses.push("a.id IN (SELECT value FROM json_each(:content))");
             params.push((":content", Value::Text(ids)));
+        }
+        if let Some(pattern) = person_match {
+            clauses.push(
+                "a.id IN (SELECT f.asset_id FROM faces f JOIN people p ON p.id = f.person_id
+                          WHERE p.hidden = 0
+                            AND (p.name LIKE :person ESCAPE '\\' OR p.name LIKE '% ' || :person ESCAPE '\\'))",
+            );
+            // Names starting with the text, or with a word starting with it.
+            params.push((":person", Value::Text(pattern)));
+        }
+        if !clauses.is_empty() {
+            filter.push_str(&format!(" AND ({})", clauses.join(" OR ")));
         }
         Self { from, filter, sort_key, descending, params }
     }
@@ -755,7 +777,12 @@ pub fn purge_deleted(
                 files.push(file.map_err(|e| format!("Read variant path: {e}"))?);
             }
         }
+        for key in faces::crop_keys(&tx, *asset_id)? {
+            files.push((key, false));
+        }
         for table_sql in [
+            "DELETE FROM face_rejections WHERE face_id IN (SELECT id FROM faces WHERE asset_id = ?1)",
+            "DELETE FROM faces WHERE asset_id = ?1",
             "DELETE FROM asset_variants WHERE asset_id = ?1",
             "DELETE FROM album_assets WHERE asset_id = ?1",
             "DELETE FROM asset_keywords WHERE asset_id = ?1",
