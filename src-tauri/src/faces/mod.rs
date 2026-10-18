@@ -581,6 +581,8 @@ pub fn asset_faces(conn: &Connection, root: &Path, asset_id: i64) -> Result<Vec<
 // ---------------------------------------------------------------------------
 
 const FACE_TABLES_CLEAR: &str = "
+    DELETE FROM share_suggestions;
+    DELETE FROM person_group_members;
     DELETE FROM face_rejections;
     DELETE FROM faces;
     DELETE FROM people;

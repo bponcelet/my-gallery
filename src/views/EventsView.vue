@@ -2,7 +2,10 @@
 import { computed, onMounted, watch } from "vue";
 import { fileSrc, type EventSummary } from "../api";
 import { eventDates, eventPeople, eventTitle, events, refreshEvents, trips, tripTitle } from "../stores/events";
-import { libraryVersion } from "../stores/library";
+import { api } from "../api";
+import { libraryVersion, requireLibraryPath } from "../stores/library";
+import { dismissSuggestion, openShare, refreshSharing, suggestions } from "../stores/sharing";
+import type { ShareSuggestion } from "../api";
 
 /** Events grouped by year, newest first. */
 const years = computed(() => {
@@ -14,8 +17,25 @@ const years = computed(() => {
   return [...groups.entries()].map(([year, items]) => ({ year, items }));
 });
 
-onMounted(refreshEvents);
-watch(libraryVersion, refreshEvents);
+const suggestionCards = computed(() =>
+  suggestions.value
+    .map((suggestion) => ({ suggestion, event: events.value.find((event) => event.id === suggestion.event_id) }))
+    .filter((card) => card.event)
+);
+
+async function shareSuggestion(suggestion: ShareSuggestion, event: EventSummary) {
+  const ids = await api.suggestionAssets(requireLibraryPath(), suggestion.event_id, suggestion.group_id);
+  // The dialog can widen to the whole event: pass every photo, filtered there.
+  const all = await api.listAssetIds(requireLibraryPath(), { scope: { kind: "event", event_id: event.id } }, 0, 100_000);
+  openShare(all.length ? all : ids, eventTitle(event), eventDates(event), suggestion);
+}
+
+async function refresh() {
+  await Promise.all([refreshEvents(), refreshSharing()]);
+}
+
+onMounted(refresh);
+watch(libraryVersion, refresh);
 </script>
 
 <template>
@@ -30,6 +50,20 @@ watch(libraryVersion, refreshEvents);
 
     <div class="events-scroll">
       <div v-if="events.length === 0" class="events-message">{{ $t("events.none") }}</div>
+      <section v-if="suggestionCards.length > 0" class="suggestions">
+        <div v-for="{ suggestion, event } in suggestionCards" :key="`${suggestion.event_id}-${suggestion.group_id}`" class="suggestion">
+          <img v-if="event!.cover_path" :src="fileSrc(event!.cover_path, event!.cover_version)" alt="" />
+          <div class="suggestion-text">
+            <strong>{{ $t("share.suggestion", { event: eventTitle(event!), group: suggestion.group_name }) }}</strong>
+            <span>
+              {{ $t("share.suggestionCount", suggestion.asset_count) }}
+              <template v-if="suggestion.status === 'prepared'"> · {{ $t("share.ready") }}</template>
+            </span>
+          </div>
+          <button class="primary" @click="shareSuggestion(suggestion, event!)">{{ $t("share.button") }}</button>
+          <button class="ghost" @click="dismissSuggestion(suggestion)">{{ $t("share.dismiss") }}</button>
+        </div>
+      </section>
       <section v-if="trips.length > 0" class="events-year">
         <h3>{{ $t("events.trips") }}</h3>
         <div class="events-grid">
@@ -77,6 +111,37 @@ watch(libraryVersion, refreshEvents);
   margin: 80px auto;
   text-align: center;
   color: #4b5563;
+}
+
+.suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 28px;
+}
+
+.suggestion {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #eef2ff;
+}
+
+.suggestion img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
+.suggestion-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  color: #374151;
 }
 
 .events-year h3 {

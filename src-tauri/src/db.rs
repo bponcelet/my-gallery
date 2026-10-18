@@ -11,7 +11,7 @@ use std::{collections::HashSet, fs, path::Path, time::Duration};
 use crate::{fts, media, storage};
 
 pub const DB_FILE: &str = "library.sqlite";
-pub const SCHEMA_VERSION: i64 = 11;
+pub const SCHEMA_VERSION: i64 = 12;
 const BACKUPS_DIR: &str = "backups";
 
 /// Opens (creating if needed) the database of a library and migrates it.
@@ -93,6 +93,7 @@ fn migrate(conn: &Connection, library_root: &Path) -> Result<(), String> {
             9 => migrate_v9_people(&tx)?,
             10 => migrate_v10_events(&tx)?,
             11 => migrate_v11_event_edits_trips_birthdays(&tx)?,
+            12 => migrate_v12_sharing(&tx)?,
             _ => return Err(format!("Unknown schema version {next}")),
         }
         tx.execute_batch(&format!("PRAGMA user_version = {next}"))
@@ -509,6 +510,34 @@ fn migrate_v11_event_edits_trips_birthdays(conn: &Connection) -> Result<(), Stri
         ",
     )
     .map_err(|e| format!("Add event edits, trips and birthdays: {e}"))
+}
+
+/// Groups of people and sharing suggestions.
+fn migrate_v12_sharing(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS person_groups (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          automation TEXT NOT NULL DEFAULT 'suggest',
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS person_group_members (
+          group_id INTEGER NOT NULL,
+          person_id INTEGER NOT NULL,
+          PRIMARY KEY (group_id, person_id)
+        );
+        CREATE TABLE IF NOT EXISTS share_suggestions (
+          event_id INTEGER NOT NULL,
+          group_id INTEGER NOT NULL,
+          status TEXT NOT NULL,
+          prepared_path TEXT,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (event_id, group_id)
+        );
+        ",
+    )
+    .map_err(|e| format!("Add sharing tables: {e}"))
 }
 
 /// Random-enough identifier (hex) without an extra dependency.

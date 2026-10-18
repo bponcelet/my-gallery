@@ -13,6 +13,8 @@ import {
   type TimelineGroup,
 } from "../api";
 import { useAssetFeed } from "../composables/useAssetFeed";
+import { openShare } from "../stores/sharing";
+import { requireLibraryPath } from "../stores/library";
 import { useGridSelection } from "../composables/useGridSelection";
 import { useImport } from "../composables/useImport";
 import {
@@ -109,6 +111,13 @@ async function splitHere(ids: number[]) {
   } catch (error) {
     showNotice(String(error));
   }
+}
+
+/** Shares the selection, or the whole event or trip. */
+async function share(ids?: number[]) {
+  const all = ids ?? (scope.value ? await api.listAssetIds(requireLibraryPath(), { scope: scope.value }, 0, 100_000) : []);
+  const subtitle = event.value ? eventDates(event.value) : trip.value ? eventDates(trip.value) : "";
+  openShare(all, title.value, subtitle);
 }
 
 async function onRemoveFromEvent(ids: number[]) {
@@ -370,6 +379,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="topbar-right">
+        <button v-if="event || trip" class="primary" @click="share()">{{ $t("share.button") }}</button>
         <template v-if="event">
           <button class="ghost" @click="renameEvent(event)">{{ $t("common.rename") }}</button>
           <button v-if="event.title" class="ghost" @click="resetEventTitle(event)">{{ $t("events.autoTitle") }}</button>
@@ -410,6 +420,7 @@ onBeforeUnmount(() => {
             <button class="ghost icon" :title="$t('photos.rotateRight')" @click="run((ids) => rotate(ids, 1))">⟳</button>
             <button class="ghost" @click="run(openAlbumPicker)">{{ $t("photos.addToAlbum") }}</button>
             <button class="ghost" @click="run((ids) => openExport(ids))">{{ $t("common.export") }}</button>
+            <button class="ghost" @click="run((ids) => share(ids))">{{ $t("share.button") }}</button>
             <button v-if="isHidden" class="ghost" @click="run((ids) => setHidden(ids, false), true)">
               {{ $t("common.unhide") }}
             </button>
@@ -508,6 +519,7 @@ onBeforeUnmount(() => {
         <button class="context-item neutral" @click="run((ids) => rotate(ids, -1))">{{ $t("photos.rotateLeft") }}</button>
         <div class="context-separator"></div>
         <button class="context-item neutral" @click="run(openAlbumPicker)">{{ $t("photos.addToAlbumEllipsis") }}</button>
+        <button class="context-item neutral" @click="run((ids) => share(ids))">{{ $t("share.button") }}</button>
         <button v-if="album" class="context-item neutral" @click="run((ids) => removeFromAlbum(album!.id, ids), true)">
           {{ $t("photos.removeFromAlbum") }}
         </button>

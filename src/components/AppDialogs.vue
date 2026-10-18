@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import AdjustDateDialog from "./AdjustDateDialog.vue";
 import ExportDialog from "./ExportDialog.vue";
 import PhotosLibraryDialog from "./PhotosLibraryDialog.vue";
+import ShareDialog from "./ShareDialog.vue";
 import {
   activeTask,
   addToAlbum,
@@ -111,6 +112,7 @@ const shortcuts = computed<Array<[string, string]>>(() => [
   </div>
 
   <ExportDialog />
+  <ShareDialog />
   <AdjustDateDialog />
   <PhotosLibraryDialog />
 

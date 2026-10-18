@@ -23,7 +23,7 @@ use tauri::{Emitter, Manager};
 
 use crate::{
     config::{self, Settings},
-    db, events, faces, media, places, semantic, storage,
+    db, events, faces, media, places, semantic, sharing, storage,
 };
 
 /// Background runs happen at least this often.
@@ -301,6 +301,10 @@ fn run_once(app: &tauri::AppHandle, engine: &AnalysisEngine) -> Result<AnalysisS
     }
     // Events use places and content, so they come last.
     if !stopped && events::refresh(&mut conn, &config::models_dir(app)?, &settings)? {
+        changed += 1;
+    }
+    // Sharing suggestions for recent events with members of a group.
+    if !stopped && sharing::suggest(&conn, &root, &config::share_cache_dir(app)?)? > 0 {
         changed += 1;
     }
     let settings = config::settings(app)?;

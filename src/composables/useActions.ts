@@ -232,6 +232,22 @@ export async function revealInFolder(id: number) {
 
 // --- Long-running tasks ---------------------------------------------------------
 
+/** Shows a task's progress (`task_progress` events) while `run` works. */
+export async function trackProgress<T>(label: string, task: string, run: () => Promise<T>): Promise<T> {
+  activeTask.value = { label, done: 0, total: 0 };
+  const unlisten = await listen<TaskProgress>("task_progress", (event) => {
+    if (event.payload.task === task && activeTask.value) {
+      activeTask.value = { label, done: event.payload.done, total: event.payload.total };
+    }
+  });
+  try {
+    return await run();
+  } finally {
+    unlisten();
+    activeTask.value = null;
+  }
+}
+
 async function runTask(label: string, task: string, run: () => Promise<TaskReport>) {
   activeTask.value = { label, done: 0, total: 0 };
   const unlisten = await listen<TaskProgress>("task_progress", (event) => {

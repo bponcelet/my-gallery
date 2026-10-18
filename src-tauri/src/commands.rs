@@ -21,6 +21,7 @@ use crate::{
     semantic,
     faces::{self, AssetFace, PersonSummary},
     events::{self, trips::{self, TripSummary}, EventSummary},
+    sharing::{self, gallery::GalleryText, Automation, PersonGroup, ShareMethod, SharePack, ShareSuggestion},
     models::{
         AlbumSummary, AssetNeighbors, AssetQuery, AssetSummary, AssetTile, DateAdjustment,
         Granularity, ImportCandidate, ImportOptions, ImportProgress, ImportScanResult, ImportStatus,
@@ -755,6 +756,119 @@ pub fn rename_trip(library_path: String, trip_id: i64, title: Option<String>) ->
 #[tauri::command(async)]
 pub fn set_person_birthday(library_path: String, person_id: i64, birthday: Option<String>) -> Result<(), String> {
     faces::set_birthday(&db::open(&PathBuf::from(library_path))?, person_id, birthday.as_deref())
+}
+
+// ---------------------------------------------------------------------------
+// Sharing
+// ---------------------------------------------------------------------------
+
+/// Items that may be shared (never hidden or deleted ones); with a group,
+/// only photos where a member appears.
+#[tauri::command(async)]
+pub fn shareable_assets(library_path: String, asset_ids: Vec<i64>, group_id: Option<i64>) -> Result<Vec<i64>, String> {
+    sharing::shareable(&db::open(&PathBuf::from(library_path))?, &asset_ids, group_id)
+}
+
+/// Copies sized for messaging apps (progress as `task_progress` "share").
+#[tauri::command]
+pub async fn prepare_share(app: tauri::AppHandle, library_path: String, asset_ids: Vec<i64>) -> Result<SharePack, String> {
+    blocking(move || {
+        let root = PathBuf::from(library_path);
+        let cache = config::share_cache_dir(&app)?;
+        sharing::prepare_for_messaging(&db::open(&root)?, &root, &asset_ids, &cache, |done, total| {
+            emit_task_progress(&app, "share", done, total);
+        })
+    })
+    .await
+}
+
+/// Opens the system share sheet with the files (or their folder).
+#[tauri::command]
+pub async fn share_files(window: tauri::WebviewWindow, title: String, pack: SharePack) -> Result<ShareMethod, String> {
+    blocking(move || sharing::share_files(&window, &title, &pack)).await
+}
+
+/// Exports a folder with the originals and an HTML gallery; returns it.
+#[tauri::command]
+pub async fn export_gallery(
+    app: tauri::AppHandle,
+    library_path: String,
+    asset_ids: Vec<i64>,
+    destination: String,
+    text: GalleryText,
+) -> Result<String, String> {
+    blocking(move || {
+        let root = PathBuf::from(library_path);
+        let folder = sharing::gallery::export_gallery(
+            &db::open(&root)?,
+            &root,
+            &asset_ids,
+            &PathBuf::from(destination),
+            &text,
+            |done, total| emit_task_progress(&app, "gallery", done, total),
+        )?;
+        Ok(storage::path_string(&folder))
+    })
+    .await
+}
+
+#[tauri::command(async)]
+pub fn list_groups(library_path: String) -> Result<Vec<PersonGroup>, String> {
+    sharing::list_groups(&db::open(&PathBuf::from(library_path))?)
+}
+
+#[tauri::command(async)]
+pub fn create_group(library_path: String, name: String) -> Result<i64, String> {
+    let conn = db::open(&PathBuf::from(library_path))?;
+    if sharing::group_named(&conn, &name)?.is_some() {
+        return Err(format!("A group named {} already exists", name.trim()));
+    }
+    sharing::create_group(&conn, &name)
+}
+
+#[tauri::command(async)]
+pub fn rename_group(library_path: String, group_id: i64, name: String) -> Result<(), String> {
+    sharing::rename_group(&db::open(&PathBuf::from(library_path))?, group_id, &name)
+}
+
+#[tauri::command(async)]
+pub fn delete_group(library_path: String, group_id: i64) -> Result<(), String> {
+    sharing::delete_group(&db::open(&PathBuf::from(library_path))?, group_id)
+}
+
+#[tauri::command(async)]
+pub fn set_group_members(app: tauri::AppHandle, library_path: String, group_id: i64, person_ids: Vec<i64>) -> Result<(), String> {
+    sharing::set_members(&mut db::open(&PathBuf::from(library_path))?, group_id, &person_ids)?;
+    app.state::<AnalysisEngine>().wake();
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn set_group_automation(app: tauri::AppHandle, library_path: String, group_id: i64, automation: Automation) -> Result<(), String> {
+    sharing::set_automation(&db::open(&PathBuf::from(library_path))?, group_id, automation)?;
+    app.state::<AnalysisEngine>().wake();
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn list_share_suggestions(library_path: String) -> Result<Vec<ShareSuggestion>, String> {
+    sharing::list_suggestions(&db::open(&PathBuf::from(library_path))?)
+}
+
+#[tauri::command(async)]
+pub fn suggestion_assets(library_path: String, event_id: i64, group_id: i64) -> Result<Vec<i64>, String> {
+    sharing::suggestion_assets(&db::open(&PathBuf::from(library_path))?, event_id, group_id)
+}
+
+#[tauri::command(async)]
+pub fn prepared_share(folder: String) -> Result<Option<SharePack>, String> {
+    sharing::prepared_pack(&folder)
+}
+
+/// `shared` or `dismissed`.
+#[tauri::command(async)]
+pub fn close_share_suggestion(library_path: String, event_id: i64, group_id: i64, status: String) -> Result<(), String> {
+    sharing::close_suggestion(&db::open(&PathBuf::from(library_path))?, event_id, group_id, &status)
 }
 
 #[tauri::command(async)]

@@ -104,7 +104,7 @@ fn load_items(conn: &Connection, asset_ids: &[i64]) -> Result<Vec<ExportItem>, S
 }
 
 /// Replaces characters that are invalid in Windows or macOS file names.
-fn sanitize(stem: &str) -> String {
+pub(crate) fn sanitize(stem: &str) -> String {
     let cleaned: String = stem
         .chars()
         .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c })
@@ -118,7 +118,7 @@ fn sanitize(stem: &str) -> String {
 }
 
 /// `folder/stem.ext`, or `folder/stem (n).ext` if that already exists.
-fn unique_path(folder: &Path, stem: &str, ext: &str) -> PathBuf {
+pub(crate) fn unique_path(folder: &Path, stem: &str, ext: &str) -> PathBuf {
     let candidate = folder.join(format!("{stem}.{ext}"));
     if !candidate.exists() {
         return candidate;
@@ -143,7 +143,7 @@ fn target_folder(destination: &Path, subfolders: ExportSubfolders, sort_key: &st
     }
 }
 
-fn file_stem(file_name: &str) -> &str {
+pub(crate) fn file_stem(file_name: &str) -> &str {
     Path::new(file_name)
         .file_stem()
         .and_then(|s| s.to_str())

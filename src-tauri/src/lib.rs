@@ -16,6 +16,7 @@ mod model_store;
 mod models;
 mod places;
 mod semantic;
+mod sharing;
 mod storage;
 mod sync;
 mod thumbnails;
@@ -116,6 +117,20 @@ pub fn run() {
             commands::list_trips,
             commands::rename_trip,
             commands::set_person_birthday,
+            commands::shareable_assets,
+            commands::prepare_share,
+            commands::share_files,
+            commands::export_gallery,
+            commands::list_groups,
+            commands::create_group,
+            commands::rename_group,
+            commands::delete_group,
+            commands::set_group_members,
+            commands::set_group_automation,
+            commands::list_share_suggestions,
+            commands::suggestion_assets,
+            commands::prepared_share,
+            commands::close_share_suggestion,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

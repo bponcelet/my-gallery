@@ -205,6 +205,48 @@ export type TripSummary = {
   cover_version: number;
 };
 
+export type SharePack = {
+  folder: string;
+  files: string[];
+  total_bytes: number;
+  /** Videos that may be too large for messaging apps. */
+  large_videos: string[];
+  failed: string[];
+};
+
+/** `share_sheet` (Windows share window) or `folder` (opened for dragging). */
+export type ShareMethod = "share_sheet" | "folder";
+
+export type GalleryText = {
+  title: string;
+  subtitle: string;
+  count: string;
+  download: string;
+  close: string;
+  previous: string;
+  next: string;
+  language: string;
+};
+
+export type Automation = "off" | "suggest" | "prepare";
+
+export type PersonGroup = {
+  id: number;
+  name: string;
+  automation: Automation;
+  members: Array<{ person_id: number; name: string }>;
+};
+
+export type ShareSuggestion = {
+  event_id: number;
+  group_id: number;
+  group_name: string;
+  /** `new`, or `prepared` (files ready in `prepared_folder`). */
+  status: string;
+  prepared_folder: string | null;
+  asset_count: number;
+};
+
 export type AssetFace = {
   id: number;
   person_id: number | null;
@@ -503,6 +545,27 @@ export const api = {
     invoke<void>("rename_trip", { libraryPath, tripId, title }),
   setPersonBirthday: (libraryPath: string, personId: number, birthday: string | null) =>
     invoke<void>("set_person_birthday", { libraryPath, personId, birthday }),
+  shareableAssets: (libraryPath: string, assetIds: number[], groupId: number | null) =>
+    invoke<number[]>("shareable_assets", { libraryPath, assetIds, groupId }),
+  prepareShare: (libraryPath: string, assetIds: number[]) => invoke<SharePack>("prepare_share", { libraryPath, assetIds }),
+  shareFiles: (title: string, pack: SharePack) => invoke<ShareMethod>("share_files", { title, pack }),
+  exportGallery: (libraryPath: string, assetIds: number[], destination: string, text: GalleryText) =>
+    invoke<string>("export_gallery", { libraryPath, assetIds, destination, text }),
+  listGroups: (libraryPath: string) => invoke<PersonGroup[]>("list_groups", { libraryPath }),
+  createGroup: (libraryPath: string, name: string) => invoke<number>("create_group", { libraryPath, name }),
+  renameGroup: (libraryPath: string, groupId: number, name: string) =>
+    invoke<void>("rename_group", { libraryPath, groupId, name }),
+  deleteGroup: (libraryPath: string, groupId: number) => invoke<void>("delete_group", { libraryPath, groupId }),
+  setGroupMembers: (libraryPath: string, groupId: number, personIds: number[]) =>
+    invoke<void>("set_group_members", { libraryPath, groupId, personIds }),
+  setGroupAutomation: (libraryPath: string, groupId: number, automation: Automation) =>
+    invoke<void>("set_group_automation", { libraryPath, groupId, automation }),
+  listShareSuggestions: (libraryPath: string) => invoke<ShareSuggestion[]>("list_share_suggestions", { libraryPath }),
+  suggestionAssets: (libraryPath: string, eventId: number, groupId: number) =>
+    invoke<number[]>("suggestion_assets", { libraryPath, eventId, groupId }),
+  preparedShare: (folder: string) => invoke<SharePack | null>("prepared_share", { folder }),
+  closeShareSuggestion: (libraryPath: string, eventId: number, groupId: number, status: "shared" | "dismissed") =>
+    invoke<void>("close_share_suggestion", { libraryPath, eventId, groupId, status }),
   storageSummary: (libraryPath: string) =>
     invoke<StorageSummary>("storage_summary", { libraryPath }),
   setOffload: (libraryPath: string, assetIds: number[], offload: boolean) =>

@@ -90,6 +90,14 @@ pub fn default_library_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app_data_dir(app)?.join("mygallery-library"))
 }
 
+/// Copies prepared for sharing (cleaned up after a few days).
+pub fn share_cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_cache_dir()
+        .map(|dir| dir.join("share"))
+        .map_err(|e| format!("Resolve cache dir: {e}"))
+}
+
 /// Downloaded AI models (per computer, not per library).
 pub fn models_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app_data_dir(app)?.join("models"))

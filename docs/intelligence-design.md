@@ -20,7 +20,7 @@ Status: draft, 2026-10-18. Covers the "intelligence" features that build on each
 | B | ONNX Runtime; content search (multilingual CLIP) — **done** (scene tags moved to D) | A |
 | C | Faces and People — **done** (review suggestions, birthdays and contacts later) | A |
 | D | Events — **done** (incl. edits, trips, birthdays) | A (time, places), B (scene tags), C (people) |
-| E | Sharing (WhatsApp, drive export, groups, automation setting) | C, D |
+| E | Sharing (WhatsApp, drive export, groups, automation setting) — **done** (macOS share sheet later) | C, D |
 
 ## 3. Step A — foundations
 
@@ -85,10 +85,11 @@ Status: draft, 2026-10-18. Covers the "intelligence" features that build on each
 
 ## 7. Step E — sharing
 
-- **Share to WhatsApp:** resize photos (longest edge 2048 px, JPEG) and videos within WhatsApp's media limits, then open the OS share sheet with the files: Windows `DataTransferManager` (WhatsApp Desktop is a share target), macOS `NSSharingServicePicker`. The user picks the chat. Fallback: export to a folder and open it.
-- **Export to Drive:** folder per event (`2026-05-12 Emma's birthday/`) with full-quality files and a self-contained `index.html` gallery (thumbnails, viewer, download links) usable offline in any browser.
-- **Groups and suggestions:** groups of people (Family, Friends…). For an event, the app shows who appears and suggests the matching group. Setting per group: Off / Suggest (notification with preview) / Prepare (batch or export ready, one click to share).
-- **Safety rules:** hidden photos are never shared; a preview is always shown; optionally only photos where a member of the group appears.
+- **Share dialog** (event and trip pages, selection toolbar, context menu, suggestions): count, previews, and two ways out. Hidden and deleted photos are always left out (checked again by the backend). Nothing is ever sent by the app.
+- **WhatsApp** (≤ 100 items, WhatsApp's limit per message): photos re-encoded at 2048 px JPEG (quality 85, no metadata, so no location), videos copied as they are (a warning above 100 MB), into the app cache (`share/`, cleaned after 2 days). On Windows the system share window (WinRT `DataTransferManager` with `IDataTransferManagerInterop` for the desktop window) opens with the files: WhatsApp Desktop is listed as an app and through its recent chats. Tested: the window lists WhatsApp; it was closed without sending. On macOS and Linux the folder opens instead, to drag the files into WhatsApp (`NSSharingServicePicker` is a later step).
+- **Folder or drive export:** `<YYYY-MM-DD> <title>/` with `photos/` (originals, full quality), `thumbs/` (640 px) and a self-contained `index.html` (grid, viewer with previous/next, keyboard, download, videos, light/dark) in the app language; works offline in any browser. Existing exports are never overwritten.
+- **Groups** (People view; schema v12 `person_groups`, `person_group_members`): named people grouped as Family, Friends…, each with an automation setting: **Off**, **Suggest** (events of the last 30 days where a member appears are proposed in Events), **Prepare** (the WhatsApp copies of the members' photos are also prepared in advance, for events up to 100 photos). The share dialog can then share only the photos where members appear, or the whole event.
+- **Suggestions** (`share_suggestions`, created after each analysis run): "Share “Emma’s Birthday” with Family?" with Share and Not Now; shared or dismissed suggestions are not offered again; turning a group off drops its open suggestions. "Delete All Face Data" also deletes groups' members and suggestions.
 
 ## 8. Open questions
 

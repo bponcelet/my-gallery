@@ -4,6 +4,8 @@ import { fileSrc, type PersonSummary } from "../api";
 import { analysisStatus } from "../stores/analysis";
 import { libraryVersion } from "../stores/library";
 import { namePerson, people, refreshPeople, setPersonHidden } from "../stores/people";
+import type { Automation, PersonGroup } from "../api";
+import { deleteGroup, groups, newGroup, refreshSharing, renameGroup, setGroupAutomation, setGroupMembers } from "../stores/sharing";
 import { settings } from "../stores/settings";
 
 const named = computed(() => people.value.filter((person) => person.name && !person.hidden));
@@ -22,8 +24,27 @@ function cropUrl(person: PersonSummary) {
   return person.crop_path ? fileSrc(person.crop_path) : "";
 }
 
-onMounted(refreshPeople);
-watch(libraryVersion, refreshPeople);
+const namedPeople = computed(() => people.value.filter((person) => person.name));
+
+function candidates(group: PersonGroup) {
+  return namedPeople.value.filter((person) => !group.members.some((member) => member.person_id === person.id));
+}
+
+function addMember(group: PersonGroup, value: string) {
+  const id = Number(value);
+  if (id) void setGroupMembers(group, [...group.members.map((member) => member.person_id), id]);
+}
+
+function removeMember(group: PersonGroup, personId: number) {
+  void setGroupMembers(group, group.members.map((member) => member.person_id).filter((id) => id !== personId));
+}
+
+async function refresh() {
+  await Promise.all([refreshPeople(), refreshSharing()]);
+}
+
+onMounted(refresh);
+watch(libraryVersion, refresh);
 </script>
 
 <template>
@@ -61,6 +82,43 @@ watch(libraryVersion, refreshPeople);
               <button class="person-hide" @click="setPersonHidden(person, true)">{{ $t("common.hide") }}</button>
             </div>
           </div>
+        </section>
+        <section v-if="namedPeople.length > 0" class="people-section">
+          <h3>{{ $t("groups.title") }}</h3>
+          <p class="groups-help">{{ $t("groups.help") }}</p>
+          <div v-for="group in groups" :key="group.id" class="group-card">
+            <div class="group-head">
+              <strong>{{ group.name }}</strong>
+              <select
+                class="detail-select"
+                :value="group.automation"
+                :title="$t('groups.automation')"
+                @change="setGroupAutomation(group, ($event.target as HTMLSelectElement).value as Automation)"
+              >
+                <option v-for="mode in ['off', 'suggest', 'prepare']" :key="mode" :value="mode">
+                  {{ $t(`groups.modes.${mode}`) }}
+                </option>
+              </select>
+              <button class="ghost" @click="renameGroup(group)">{{ $t("common.rename") }}</button>
+              <button class="ghost" @click="deleteGroup(group)">{{ $t("common.delete") }}</button>
+            </div>
+            <div class="group-members">
+              <span v-for="member in group.members" :key="member.person_id" class="member-chip">
+                {{ member.name }}
+                <button :title="$t('common.remove')" @click="removeMember(group, member.person_id)">×</button>
+              </span>
+              <select
+                v-if="candidates(group).length > 0"
+                class="detail-select"
+                value=""
+                @change="addMember(group, ($event.target as HTMLSelectElement).value)"
+              >
+                <option value="" disabled>{{ $t("groups.addPerson") }}</option>
+                <option v-for="person in candidates(group)" :key="person.id" :value="person.id">{{ person.name }}</option>
+              </select>
+            </div>
+          </div>
+          <button class="ghost" @click="newGroup">{{ $t("groups.new") }}</button>
         </section>
         <details v-if="hiddenPeople.length > 0" class="people-section">
           <summary>{{ $t("people.hidden", { n: hiddenPeople.length }) }}</summary>
@@ -144,6 +202,51 @@ watch(libraryVersion, refreshPeople);
 
 .person-link:hover .person-face {
   box-shadow: 0 0 0 3px #6366f1;
+}
+
+.groups-help {
+  font-size: 12px;
+  color: #6b7280;
+  margin: -6px 0 12px;
+  max-width: 720px;
+}
+
+.group-card {
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  max-width: 720px;
+}
+
+.group-head,
+.group-members {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.group-head strong {
+  flex: 1;
+}
+
+.group-members {
+  margin-top: 8px;
+}
+
+.member-chip {
+  background: #eef2ff;
+  border-radius: 999px;
+  padding: 2px 4px 2px 10px;
+  font-size: 13px;
+}
+
+.member-chip button {
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: #6b7280;
 }
 
 .person-name {
