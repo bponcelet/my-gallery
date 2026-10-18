@@ -221,7 +221,26 @@ export type TaskProgress = {
 
 export type TaskReport = {
   succeeded: number;
+  /** Items intentionally not processed (e.g. already in the library). */
+  skipped: number;
   failed: string[];
+};
+
+export type PhotosLibrarySummary = {
+  name: string;
+  photos: number;
+  videos: number;
+  albums: number;
+  favorites: number;
+  hidden: number;
+  trashed: number;
+  unavailable: number;
+  has_metadata: boolean;
+};
+
+export type PhotosImportOptions = {
+  include_hidden: boolean;
+  albums: boolean;
 };
 
 /** Stable string identity of a query, for caching and watchers. */
@@ -354,4 +373,9 @@ export const api = {
     invoke<string>("fetch_original", { libraryPath, assetId }),
   clearOriginalCache: (libraryPath: string) =>
     invoke<void>("clear_original_cache", { libraryPath }),
+
+  scanPhotosLibrary: (photosPath: string) =>
+    invoke<PhotosLibrarySummary>("scan_photos_library", { photosPath }),
+  importPhotosLibrary: (libraryPath: string, photosPath: string, options: PhotosImportOptions) =>
+    invoke<TaskReport>("import_photos_library", { libraryPath, photosPath, options }),
 };

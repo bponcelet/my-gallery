@@ -203,6 +203,10 @@ pub struct ImportCandidate {
     pub source_path: String,
     pub sha256: String,
     pub media_type: String,
+    /// Display name when it differs from the source file name (e.g. the
+    /// original name of a file stored under an ID in another library).
+    #[serde(default)]
+    pub file_name: Option<String>,
 }
 
 /// Per-import choices made in the import view.
@@ -264,5 +268,7 @@ pub struct TaskProgress {
 #[derive(Serialize, Debug, Default)]
 pub struct TaskReport {
     pub succeeded: u64,
+    /// Items intentionally not processed (e.g. already in the library).
+    pub skipped: u64,
     pub failed: Vec<String>,
 }

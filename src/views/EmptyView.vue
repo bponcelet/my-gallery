@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { chooseApplePhotosLibrary } from "../composables/useActions";
 import { useImport } from "../composables/useImport";
 
 const { openImportDialog } = useImport();
@@ -30,6 +31,13 @@ const { openImportDialog } = useImport();
             </div>
           </div>
           <div class="empty-action">
+            <span class="action-icon cloud"></span>
+            <div>
+              <h3>Coming from Apple Photos?</h3>
+              <p>Import a Photos library with its albums, favorites, titles and keywords.</p>
+            </div>
+          </div>
+          <div class="empty-action">
             <span class="action-icon folder"></span>
             <div>
               <h3>Choose Import</h3>
@@ -38,6 +46,7 @@ const { openImportDialog } = useImport();
           </div>
         </div>
         <div class="empty-buttons">
+          <button class="ghost" @click="chooseApplePhotosLibrary">Import from Apple Photos…</button>
           <button class="primary" @click="openImportDialog">Import Photos</button>
         </div>
       </div>

@@ -1,4 +1,5 @@
 mod albums;
+mod apple_photos;
 mod assets;
 mod commands;
 mod config;
@@ -73,6 +74,8 @@ pub fn run() {
             commands::set_offload,
             commands::fetch_original,
             commands::clear_original_cache,
+            commands::scan_photos_library,
+            commands::import_photos_library,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

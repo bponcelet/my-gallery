@@ -255,6 +255,7 @@ mod tests {
             source_path: storage::path_string(&path),
             sha256: media::compute_sha256(&path).unwrap(),
             media_type: "image".into(),
+            file_name: None,
         };
         match import_one(conn, root, &candidate, ImportContext::default()).unwrap() {
             ImportOutcome::Imported(id) => id,

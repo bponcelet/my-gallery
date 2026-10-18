@@ -2,13 +2,15 @@
 // keyboard shortcuts and the viewer, plus the state of their dialogs.
 import { reactive, ref } from "vue";
 import { listen } from "@tauri-apps/api/event";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask, open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   api,
   type AlbumSummary,
   type DateAdjustment,
   type ExportOptions,
+  type PhotosImportOptions,
+  type PhotosLibrarySummary,
   type TaskProgress,
   type TaskReport,
 } from "../api";
@@ -28,6 +30,12 @@ export const dialogs = reactive({
   albumPicker: { open: false, ids: [] as number[] },
   exportAssets: { open: false, ids: [] as number[], original: false },
   adjustDate: { open: false, ids: [] as number[] },
+  photosLibrary: {
+    open: false,
+    path: "",
+    summary: null as PhotosLibrarySummary | null,
+    error: "",
+  },
   shortcuts: false,
 });
 
@@ -218,10 +226,11 @@ async function runTask(label: string, task: string, run: () => Promise<TaskRepor
   try {
     const report = await run();
     const failures = report.failed.length;
+    const skipped = report.skipped > 0 ? `, ${report.skipped} already in the library` : "";
     showNotice(
       failures === 0
-        ? `${label}: ${plural(report.succeeded, "item")} done.`
-        : `${label}: ${report.succeeded} done, ${failures} failed (${report.failed.slice(0, 3).join("; ")}).`
+        ? `${label}: ${plural(report.succeeded, "item")} done${skipped}.`
+        : `${label}: ${report.succeeded} done${skipped}, ${failures} failed (${report.failed.slice(0, 3).join("; ")}).`
     );
     if (failures > 0) {
       console.warn(`[${task}] failures`, report.failed);
@@ -244,6 +253,45 @@ export function openExport(ids: number[], original = false) {
 
 export function exportAssets(ids: number[], options: ExportOptions) {
   return runTask("Export", "export", () => api.exportAssets(requireLibraryPath(), ids, options));
+}
+
+// --- Apple Photos library import ----------------------------------------------------
+
+const isMac = navigator.userAgent.includes("Mac");
+
+/**
+ * Picks a Photos library and shows what it contains. On macOS a
+ * `.photoslibrary` is a package (picked as a file); elsewhere it is a folder.
+ */
+export async function chooseApplePhotosLibrary() {
+  const picked = await open(
+    isMac
+      ? {
+          multiple: false,
+          title: "Choose a Photos library",
+          filters: [{ name: "Photos Library", extensions: ["photoslibrary"] }],
+        }
+      : { directory: true, multiple: false, title: "Choose a Photos library (…photoslibrary folder)" }
+  );
+  if (!picked || Array.isArray(picked)) return;
+  Object.assign(dialogs.photosLibrary, { open: true, path: picked, summary: null, error: "" });
+  try {
+    dialogs.photosLibrary.summary = await api.scanPhotosLibrary(picked);
+  } catch (error) {
+    dialogs.photosLibrary.error = String(error);
+  }
+}
+
+export async function importApplePhotosLibrary(options: PhotosImportOptions) {
+  const path = dialogs.photosLibrary.path;
+  dialogs.photosLibrary.open = false;
+  try {
+    await runTask("Import from Photos", "photos_import", () =>
+      api.importPhotosLibrary(requireLibraryPath(), path, options)
+    );
+  } finally {
+    await Promise.all([notifyLibraryChanged(), refreshStorage()]);
+  }
 }
 
 export async function rebuildThumbnails() {

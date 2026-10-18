@@ -2,6 +2,7 @@
 import { nextTick, ref, watch } from "vue";
 import AdjustDateDialog from "./AdjustDateDialog.vue";
 import ExportDialog from "./ExportDialog.vue";
+import PhotosLibraryDialog from "./PhotosLibraryDialog.vue";
 import {
   activeTask,
   addToAlbum,
@@ -106,6 +107,7 @@ const shortcuts: Array<[string, string]> = [
   </div>
 
   <ExportDialog />
+  <PhotosLibraryDialog />
   <AdjustDateDialog />
 
   <div v-if="activeTask || notice" class="status-toast" role="status">

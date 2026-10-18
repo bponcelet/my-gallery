@@ -8,7 +8,7 @@ use std::{path::PathBuf, sync::atomic::Ordering};
 use tauri::{Emitter, Manager, State};
 
 use crate::{
-    albums,
+    albums, apple_photos,
     assets::{self, Flag},
     config::{self, Settings},
     db,
@@ -503,4 +503,35 @@ pub async fn fetch_original(library_path: String, asset_id: i64) -> Result<Strin
 #[tauri::command(async)]
 pub fn clear_original_cache(library_path: String) -> Result<(), String> {
     sync::clear_cache(&PathBuf::from(library_path))
+}
+
+// ---------------------------------------------------------------------------
+// Apple Photos library import
+// ---------------------------------------------------------------------------
+
+/// Reads a Photos library and reports what an import would bring.
+#[tauri::command]
+pub async fn scan_photos_library(photos_path: String) -> Result<apple_photos::PhotosLibrarySummary, String> {
+    blocking(move || Ok(apple_photos::read(&PathBuf::from(photos_path))?.summary())).await
+}
+
+#[tauri::command]
+pub async fn import_photos_library(
+    app: tauri::AppHandle,
+    library_path: String,
+    photos_path: String,
+    options: apple_photos::PhotosImportOptions,
+) -> Result<TaskReport, String> {
+    blocking(move || {
+        let copy_files = config::settings(&app)?.copy_files_on_import;
+        let root = PathBuf::from(library_path);
+        let library = apple_photos::read(&PathBuf::from(photos_path))?;
+        let report = apple_photos::import(&mut db::open(&root)?, &root, &library, &options, copy_files, |done, total| {
+            emit_task_progress(&app, "photos_import", done, total);
+        })?;
+        // Back up the new items.
+        app.state::<SyncEngine>().wake();
+        Ok(report)
+    })
+    .await
 }

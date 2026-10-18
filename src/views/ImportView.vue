@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { fileSrc } from "../api";
-import { createAlbum } from "../composables/useActions";
+import { chooseApplePhotosLibrary, createAlbum } from "../composables/useActions";
 import { useImport } from "../composables/useImport";
 import { albums } from "../stores/library";
 import { settings, updateSettings } from "../stores/settings";
@@ -63,6 +63,7 @@ function onPreviewError(event: Event) {
       <div class="topbar-center"></div>
       <div class="topbar-right">
         <button class="ghost" :disabled="isImporting" @click="openImportDialog">Choose Another Folder</button>
+        <button class="ghost" :disabled="isImporting" @click="chooseApplePhotosLibrary">From Apple Photos…</button>
         <button class="ghost" :disabled="isImporting || newAssets.length === 0" @click="importSelected(true)">
           Import All New Items
         </button>

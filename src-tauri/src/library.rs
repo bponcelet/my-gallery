@@ -272,6 +272,7 @@ mod tests {
                 source_path: storage::path_string(&photo),
                 sha256: media::compute_sha256(&photo)?,
                 media_type: "image".into(),
+                file_name: None,
             },
             import::ImportContext::default(),
         )?;

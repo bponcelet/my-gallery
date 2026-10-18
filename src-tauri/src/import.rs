@@ -201,11 +201,13 @@ pub fn import_one(
             media_type: candidate.media_type.clone(),
             format: media::extension_lowercase(source),
             original_key,
-            file_name: source
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("Unknown")
-                .to_string(),
+            file_name: candidate.file_name.clone().unwrap_or_else(|| {
+                source
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("Unknown")
+                    .to_string()
+            }),
             width: derivatives.as_ref().map(|d| i64::from(d.width)),
             height: derivatives.as_ref().map(|d| i64::from(d.height)),
             duration,
@@ -394,6 +396,7 @@ mod tests {
             source_path: storage::path_string(path),
             sha256: media::compute_sha256(path)?,
             media_type: media_type.into(),
+            file_name: None,
         })
     }
 

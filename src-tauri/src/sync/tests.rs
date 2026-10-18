@@ -23,6 +23,7 @@ fn import_png(conn: &mut Connection, root: &Path, dir: &Path, name: &str, shade:
         source_path: storage::path_string(&path),
         sha256: media::compute_sha256(&path).unwrap(),
         media_type: "image".into(),
+        file_name: None,
     };
     match import_one(conn, root, &candidate, ImportContext::default()).unwrap() {
         ImportOutcome::Imported(id) | ImportOutcome::Duplicate(id) => id,

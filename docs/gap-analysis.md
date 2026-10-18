@@ -114,6 +114,7 @@ The content-addressed layout is a strong foundation for offloading: the SHA-256 
 | Feature | Status |
 |---|---|
 | Import from one or several folders | ✅ |
+| Import from an Apple Photos library (`.photoslibrary`): originals, dates, favorites, hidden, titles, captions, keywords, albums | ✅ (2026-10-18) — edits, Live Photo videos, iCloud-only items and People are not imported |
 | Drag and drop onto the window | ❌ (announced on the welcome screen) |
 | Devices: camera, SD card, phone | ❌ ImageCaptureCore (macOS), WPD/MTP (Windows) |
 | "Delete items after import", "Keep folder organization", "Import into album" | ❌ |

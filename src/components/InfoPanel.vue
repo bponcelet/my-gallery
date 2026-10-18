@@ -87,9 +87,12 @@ const exposure = computed(() => {
   if (!value) return null;
   return value >= 1 ? `${value.toFixed(1)} s` : `1/${Math.round(1 / value)} s`;
 });
-const camera = computed(() =>
-  [props.asset.camera_make, props.asset.camera_model].filter(Boolean).join(" ") || null
-);
+/** "Canon" + "Canon EOS 70D" shows once: many makers repeat the make in the model. */
+const camera = computed(() => {
+  const { camera_make: make, camera_model: model } = props.asset;
+  if (make && model?.toLowerCase().startsWith(make.toLowerCase())) return model;
+  return [make, model].filter(Boolean).join(" ") || null;
+});
 const exposureLine = computed(() =>
   [
     props.asset.f_number ? `f/${props.asset.f_number.toFixed(1)}` : null,

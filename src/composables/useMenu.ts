@@ -7,6 +7,7 @@ import { getName, getVersion } from "@tauri-apps/api/app";
 import { CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tauri-apps/api/menu";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  chooseApplePhotosLibrary,
   createAlbum,
   addToAlbum,
   dialogs,
@@ -128,6 +129,7 @@ export async function setupMenu(router: Router, actions: MenuActions) {
       text: "File",
       items: [
         await MenuItem.new({ text: "Import…", accelerator: "CmdOrCtrl+Shift+I", action: () => void actions.openImportDialog() }),
+        await MenuItem.new({ text: "Import from Photos Library…", action: () => void chooseApplePhotosLibrary() }),
         await separator(),
         await MenuItem.new({
           text: "New Album…",
