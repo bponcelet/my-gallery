@@ -181,6 +181,13 @@ const exposureLine = computed(() =>
       <div class="info-label">{{ $t("info.location") }}</div>
       <div v-if="place" class="info-strong">{{ place }}</div>
       <div v-if="coordinates" class="info-muted">{{ coordinates }}</div>
+      <router-link
+        v-if="asset.latitude !== null && asset.longitude !== null"
+        class="info-map-link"
+        :to="{ path: '/map', query: { lat: asset.latitude, lon: asset.longitude } }"
+      >
+        {{ $t("info.showOnMap") }}
+      </router-link>
     </div>
 
     <div v-if="faces.length > 0" class="info-group">
@@ -344,6 +351,11 @@ const exposureLine = computed(() =>
 .link-button.muted {
   margin-left: auto;
   color: #9ca3af;
+}
+
+.info-map-link {
+  font-size: 12px;
+  color: #4338ca;
 }
 
 .info-group {

@@ -25,7 +25,7 @@ use crate::{
     sharing::{self, gallery::GalleryText, Automation, PersonGroup, ShareMethod, SharePack, ShareSuggestion},
     models::{
         AlbumSummary, AssetNeighbors, AssetQuery, AssetSummary, AssetTile, DateAdjustment,
-        Granularity, ImportCandidate, ImportOptions, ImportProgress, ImportScanResult, ImportStatus,
+        Granularity, ImportCandidate, LocatedAsset, ImportOptions, ImportProgress, ImportScanResult, ImportStatus,
         ImportSummary, LibraryInit, ScanProgress, TaskProgress, TaskReport, ThumbnailRequest,
         TimelineGroup,
     },
@@ -157,6 +157,15 @@ pub fn list_assets(
     let conn = db::open(&root)?;
     let query = with_content_matches(&app, &conn, &root, query);
     assets::list_tiles(&conn, &root, &query, offset.max(0), limit.clamp(0, MAX_PAGE_SIZE))
+}
+
+/// Items of a view that have GPS coordinates, for the map.
+#[tauri::command(async)]
+pub fn list_located_assets(app: tauri::AppHandle, library_path: String, query: AssetQuery) -> Result<Vec<LocatedAsset>, String> {
+    let root = PathBuf::from(library_path);
+    let conn = db::open(&root)?;
+    let query = with_content_matches(&app, &conn, &root, query);
+    assets::located(&conn, &root, &query)
 }
 
 #[tauri::command(async)]

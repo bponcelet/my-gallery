@@ -73,6 +73,18 @@ pub struct AssetTile {
     pub backed_up: bool,
 }
 
+/// A photo with GPS coordinates, for the map.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct LocatedAsset {
+    pub id: i64,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub thumb_path: Option<String>,
+    pub thumb_version: i64,
+    pub media_type: String,
+    pub captured_at: Option<String>,
+}
+
 /// The base set of assets a view shows.
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]

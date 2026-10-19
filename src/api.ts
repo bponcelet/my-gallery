@@ -377,6 +377,17 @@ export type PhotosLibrarySummary = {
   has_metadata: boolean;
 };
 
+/** A photo with GPS coordinates, for the map. */
+export type LocatedAsset = {
+  id: number;
+  latitude: number;
+  longitude: number;
+  thumb_path: string | null;
+  thumb_version: number;
+  media_type: MediaType;
+  captured_at: string | null;
+};
+
 /** A background import saved in the library (resumes after a restart). */
 export type ImportJob = {
   id: number;
@@ -439,6 +450,8 @@ export const api = {
     invoke<number>("count_assets", { libraryPath, query }),
   listAssets: (libraryPath: string, query: AssetQuery, offset: number, limit: number) =>
     invoke<AssetTile[]>("list_assets", { libraryPath, query, offset, limit }),
+  listLocatedAssets: (libraryPath: string, query: AssetQuery) =>
+    invoke<LocatedAsset[]>("list_located_assets", { libraryPath, query }),
   listAssetIds: (libraryPath: string, query: AssetQuery, offset: number, limit: number) =>
     invoke<number[]>("list_asset_ids", { libraryPath, query, offset, limit }),
   getAsset: (libraryPath: string, assetId: number) =>

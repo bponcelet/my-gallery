@@ -37,7 +37,7 @@ Status: draft, 2026-10-18. Covers the "intelligence" features that build on each
 - **Schema v6:** `assets.latitude`, `assets.longitude`, `assets.place_id`, `assets.location_scanned`; table `places (id, name, country_code, country_names, latitude, longitude)` keeping only places actually used.
 - **Offline reverse geocoding:** GeoNames `cities1000` dump (CC BY 4.0) without city sections and historical places, bundled as `resources/places/cities.tsv` (161,752 places, 7.8 MB) and `countries.tsv` (country names in every app language), built by `scripts/build-places.mjs`. A 1° grid index makes lookups fast. The place is the largest city whose built-up area (a radius growing with the population) contains the point, else the nearest place within 50 km: the Eiffel Tower is in "Paris", not in the "Paris 16 Passy" district. City names are GeoNames' main names (not translated yet). Attribution in Settings › Analysis.
 - Search indexes place and country names (in the active language for countries).
-- Map view (later): needs map tiles; OpenStreetMap tiles have a usage policy that forbids heavy use by distributed apps without a tile provider, so a provider choice is required first.
+- **Map view:** MapLibre GL JS (BSD-3) with OpenFreeMap vector tiles (OpenStreetMap data, ODbL; free, no account or key; attribution on the map), loaded only while the Map view is open. Photos with coordinates appear as thumbnails, grouped with a count (MapLibre clustering; the newest photo is the cover); clicking a group zooms in, or lists its photos when they share one spot; "Photos in View" lists the visible ones; map labels follow the app language; the Info panel has "Show on Map".
 
 ### 3.3 Models and analysis queue
 
@@ -94,5 +94,4 @@ Status: draft, 2026-10-18. Covers the "intelligence" features that build on each
 ## 8. Open questions
 
 - Model hosting for downloads (GitHub release assets of this project vs. upstream URLs).
-- Map tile provider for the Map view.
 - Exact WhatsApp size limits to target (verify at implementation time).

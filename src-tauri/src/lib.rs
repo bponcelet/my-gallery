@@ -56,6 +56,7 @@ pub fn run() {
             commands::count_assets,
             commands::list_assets,
             commands::list_asset_ids,
+            commands::list_located_assets,
             commands::get_asset,
             commands::get_asset_neighbors,
             commands::get_timeline,

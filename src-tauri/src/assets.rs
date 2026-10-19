@@ -8,7 +8,7 @@ use std::{fs, path::Path};
 use crate::{
     faces, fts, media,
     models::{
-        AssetCopy, AssetNeighbors, AssetQuery, AssetScope, AssetSummary, AssetTile, DateAdjustment,
+        AssetCopy, AssetNeighbors, AssetQuery, AssetScope, AssetSummary, AssetTile, DateAdjustment, LocatedAsset,
         Granularity, MediaFilter, TimelineGroup,
     },
     storage,
@@ -212,6 +212,35 @@ pub fn list_tiles(
         .map_err(|e| format!("List assets: {e}"))?;
     rows.collect::<Result<_, _>>()
         .map_err(|e| format!("Read asset row: {e}"))
+}
+
+/// Items of a query that have GPS coordinates (for the map), in view order.
+pub fn located(conn: &Connection, root: &Path, query: &AssetQuery) -> Result<Vec<LocatedAsset>, String> {
+    let sql = QuerySql::new(query);
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT a.id, a.latitude, a.longitude, v.rel_path, a.thumb_version, COALESCE(a.media_type, 'image'), a.captured_at
+             FROM {} {THUMB_JOIN} WHERE {} AND a.latitude IS NOT NULL AND a.longitude IS NOT NULL {}",
+            sql.from,
+            sql.filter,
+            sql.order_by(false)
+        ))
+        .map_err(|e| format!("Prepare located assets: {e}"))?;
+    let rows = stmt
+        .query_map(sql.bind(&[]).as_slice(), |row| {
+            let thumb: Option<String> = row.get(3)?;
+            Ok(LocatedAsset {
+                id: row.get(0)?,
+                latitude: row.get(1)?,
+                longitude: row.get(2)?,
+                thumb_path: thumb.map(|key| resolve_string(root, &key)),
+                thumb_version: row.get(4)?,
+                media_type: row.get(5)?,
+                captured_at: row.get(6)?,
+            })
+        })
+        .map_err(|e| format!("List located assets: {e}"))?;
+    rows.collect::<Result<_, _>>().map_err(|e| format!("Read located asset: {e}"))
 }
 
 pub fn list_ids(conn: &Connection, query: &AssetQuery, offset: i64, limit: i64) -> Result<Vec<i64>, String> {
@@ -921,6 +950,23 @@ pub mod tests {
         assert_eq!(years.iter().map(|g| (g.key.as_str(), g.start_index)).collect::<Vec<_>>(), vec![("2024", 0), ("2023", 3)]);
         assert!(years[0].cover_path.is_none(), "no thumbnails seeded");
         assert_eq!(timeline_groups(&conn, temp.path(), &library(), Granularity::Day, false)?.len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn located_items_for_the_map() -> Result<(), String> {
+        let temp = tempdir().map_err(|e| e.to_string())?;
+        let mut conn = db::create(temp.path())?;
+        let paris = seed(&mut conn, "aaaa", "2024-05-01T10:00:00+02:00", "image");
+        let hidden = seed(&mut conn, "bbbb", "2024-05-02T10:00:00+02:00", "image");
+        seed(&mut conn, "cccc", "2024-05-03T10:00:00+02:00", "image");
+        for id in [paris, hidden] {
+            conn.execute("UPDATE assets SET latitude = 48.86, longitude = 2.35 WHERE id = ?1", [id])
+                .map_err(|e| e.to_string())?;
+        }
+        set_flag(&mut conn, &[hidden], Flag::Hidden, true)?;
+        let found = located(&conn, temp.path(), &library())?;
+        assert_eq!(found.iter().map(|a| (a.id, a.latitude, a.longitude)).collect::<Vec<_>>(), vec![(paris, 48.86, 2.35)]);
         Ok(())
     }
 
