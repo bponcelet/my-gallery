@@ -23,6 +23,8 @@ export type AssetQuery = {
   filter?: MediaFilter;
   search?: string | null;
   newest_first?: boolean;
+  /** Only these items (e.g. a group of photos picked on the map). */
+  only_ids?: number[] | null;
 };
 
 export type Granularity = "year" | "month" | "day";
@@ -386,6 +388,8 @@ export type LocatedAsset = {
   thumb_version: number;
   media_type: MediaType;
   captured_at: string | null;
+  place_name: string | null;
+  country_code: string | null;
 };
 
 /** A background import saved in the library (resumes after a restart). */
@@ -428,7 +432,10 @@ export function queryKey(query: AssetQuery): string {
             : scope.kind === "trip"
               ? `trip:${scope.trip_id}`
               : scope.kind;
-  return [scopePart, query.filter ?? "all", query.search ?? "", query.newest_first ? "desc" : "asc"].join("|");
+  const ids = query.only_ids;
+  // Identifies a set of ids without listing them all.
+  const idsPart = ids ? `ids:${ids.length}:${ids.reduce((hash, id) => (hash * 31 + id) % 2_147_483_647, 7)}` : "";
+  return [scopePart, query.filter ?? "all", query.search ?? "", query.newest_first ? "desc" : "asc", idsPart].join("|");
 }
 
 /** Asset-protocol URL for a library file; `version` busts the webview cache. */

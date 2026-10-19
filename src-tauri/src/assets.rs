@@ -94,6 +94,10 @@ impl QuerySql {
             MediaFilter::Offloaded => filter.push_str(" AND a.offloaded = 1"),
             MediaFilter::NotBackedUp => filter.push_str(&format!(" AND NOT {BACKED_UP}")),
         }
+        if let Some(ids) = &query.only_ids {
+            filter.push_str(" AND a.id IN (SELECT value FROM json_each(:only_ids))");
+            params.push((":only_ids", Value::Text(serde_json::to_string(ids).unwrap_or_else(|_| "[]".into()))));
+        }
         let text_match = query.search.as_deref().and_then(fts::match_expression);
         let content_match = query.content_matches.as_ref().map(|ids| {
             serde_json::to_string(ids).unwrap_or_else(|_| "[]".into())
@@ -219,8 +223,10 @@ pub fn located(conn: &Connection, root: &Path, query: &AssetQuery) -> Result<Vec
     let sql = QuerySql::new(query);
     let mut stmt = conn
         .prepare(&format!(
-            "SELECT a.id, a.latitude, a.longitude, v.rel_path, a.thumb_version, COALESCE(a.media_type, 'image'), a.captured_at
-             FROM {} {THUMB_JOIN} WHERE {} AND a.latitude IS NOT NULL AND a.longitude IS NOT NULL {}",
+            "SELECT a.id, a.latitude, a.longitude, v.rel_path, a.thumb_version, COALESCE(a.media_type, 'image'), a.captured_at,
+                    pl.name, pl.country_code
+             FROM {} {THUMB_JOIN} LEFT JOIN places pl ON pl.id = a.place_id
+             WHERE {} AND a.latitude IS NOT NULL AND a.longitude IS NOT NULL {}",
             sql.from,
             sql.filter,
             sql.order_by(false)
@@ -237,6 +243,8 @@ pub fn located(conn: &Connection, root: &Path, query: &AssetQuery) -> Result<Vec
                 thumb_version: row.get(4)?,
                 media_type: row.get(5)?,
                 captured_at: row.get(6)?,
+                place_name: row.get(7)?,
+                country_code: row.get(8)?,
             })
         })
         .map_err(|e| format!("List located assets: {e}"))?;
@@ -967,6 +975,10 @@ pub mod tests {
         set_flag(&mut conn, &[hidden], Flag::Hidden, true)?;
         let found = located(&conn, temp.path(), &library())?;
         assert_eq!(found.iter().map(|a| (a.id, a.latitude, a.longitude)).collect::<Vec<_>>(), vec![(paris, 48.86, 2.35)]);
+        // A group picked on the map: only its items, still without hidden ones.
+        let group = AssetQuery { only_ids: Some(vec![paris, hidden]), ..library() };
+        assert_eq!(list_ids(&conn, &group, 0, 10)?, vec![paris]);
+        assert_eq!(count(&conn, &AssetQuery { only_ids: Some(vec![]), ..library() })?, 0);
         Ok(())
     }
 

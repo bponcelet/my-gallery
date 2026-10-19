@@ -24,6 +24,8 @@ const router = createRouter({
     { path: "/events", name: "events", component: EventsView },
     // MapLibre is large: loaded when the map is first opened.
     { path: "/map", name: "map", component: () => import("../views/MapView.vue") },
+    // Photos of a group picked on the map.
+    { path: "/map/photos", name: "map-photos", component: PhotosView, meta: { scope: "map" } },
     { path: "/events/:id", name: "event", component: PhotosView, meta: { scope: "event" } },
     { path: "/trips/:id", name: "trip", component: PhotosView, meta: { scope: "trip" } },
     { path: "/people", name: "people", component: PeopleView },

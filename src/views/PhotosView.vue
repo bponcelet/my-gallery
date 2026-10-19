@@ -56,10 +56,12 @@ import {
   tripTitle,
 } from "../stores/events";
 import { browseQuery, browseReturnPath } from "../stores/selection";
+import { mapGroup } from "../stores/mapGroup";
 import { MAX_TILE_SIZE, MIN_TILE_SIZE, settings, updateSettings } from "../stores/settings";
 import { libraryMode, selectAllRequests, type LibraryMode as ViewMode } from "../stores/view";
 
-type ScopeKind = AssetScope["kind"];
+/** `map`: the photos of a group picked on the map (see stores/mapGroup). */
+type ScopeKind = AssetScope["kind"] | "map";
 
 const route = useRoute();
 const router = useRouter();
@@ -80,6 +82,8 @@ const scope = computed<AssetScope | null>(() => {
       return Number.isNaN(routeId.value) ? null : { kind: "event", event_id: routeId.value };
     case "trip":
       return Number.isNaN(routeId.value) ? null : { kind: "trip", trip_id: routeId.value };
+    case "map":
+      return { kind: "library" };
     default:
       return { kind: scopeKind.value } as AssetScope;
   }
@@ -130,6 +134,7 @@ const title = computed(() => {
   if (scopeKind.value === "event") return event.value ? eventTitle(event.value) : t("events.event");
   if (scopeKind.value === "trip") return trip.value ? tripTitle(trip.value) : t("events.trip");
   if (scopeKind.value === "import") return importLabel.value || t("photos.import");
+  if (scopeKind.value === "map") return mapGroup.value.title;
   return t((route.meta.titleKey as string | undefined) ?? "nav.library");
 });
 
@@ -162,6 +167,7 @@ const query = computed<AssetQuery | null>(() =>
         filter: filter.value,
         search: search.value || null,
         newest_first: settings.value.newest_first,
+        only_ids: scopeKind.value === "map" ? mapGroup.value.ids : null,
       }
     : null
 );
@@ -341,6 +347,9 @@ onBeforeUnmount(() => {
   <div class="library-view grid-view">
     <header class="topbar">
       <div class="topbar-left">
+        <button v-if="scopeKind === 'map'" class="ghost back-to-map" @click="router.push('/map')">
+          ‹ {{ $t("map.title") }}
+        </button>
         <div class="breadcrumb">
           {{ title }}
           <span class="breadcrumb-count" v-if="!showCards">

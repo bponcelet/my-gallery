@@ -83,6 +83,8 @@ pub struct LocatedAsset {
     pub thumb_version: i64,
     pub media_type: String,
     pub captured_at: Option<String>,
+    pub place_name: Option<String>,
+    pub country_code: Option<String>,
 }
 
 /// The base set of assets a view shows.
@@ -125,6 +127,9 @@ pub struct AssetQuery {
     pub search: Option<String>,
     #[serde(default)]
     pub newest_first: bool,
+    /// Only these items (e.g. a group of photos picked on the map).
+    #[serde(default)]
+    pub only_ids: Option<Vec<i64>>,
     /// Items matching `search` by content (filled in by the backend).
     #[serde(skip)]
     pub content_matches: Option<Vec<i64>>,
@@ -137,6 +142,7 @@ impl AssetQuery {
             filter: MediaFilter::All,
             search: None,
             newest_first: false,
+            only_ids: None,
             content_matches: None,
         }
     }

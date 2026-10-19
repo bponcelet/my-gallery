@@ -22,7 +22,8 @@ import "maplibre-gl/dist/maplibre-gl.css";
 // point it to the worker file explicitly (served in dev, copied in builds).
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { api, fileSrc, type LocatedAsset } from "../api";
-import { currentLocale } from "../i18n";
+import { currentLocale, t } from "../i18n";
+import { mapGroup } from "../stores/mapGroup";
 import { libraryPath, libraryVersion } from "../stores/library";
 import { browseQuery, browseReturnPath } from "../stores/selection";
 
@@ -30,8 +31,6 @@ import { browseQuery, browseReturnPath } from "../stores/selection";
 const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 /** Above this zoom, photos are no longer grouped. */
 const CLUSTER_MAX_ZOOM = 16;
-/** Photos listed at most in the side panel. */
-const PANEL_LIMIT = 500;
 
 setWorkerUrl(workerUrl);
 
@@ -43,9 +42,6 @@ const items = shallowRef<LocatedAsset[]>([]);
 const byId = computed(() => new Map(items.value.map((item) => [item.id, item])));
 const loading = ref(true);
 const offline = ref(false);
-/** Photos shown in the side panel (a group, or everything in view). */
-const panel = shallowRef<LocatedAsset[] | null>(null);
-const panelTitle = ref("");
 const markers = new Map<string, Marker>();
 
 function thumbUrl(item: LocatedAsset | undefined) {
@@ -129,7 +125,7 @@ function updateMarkers() {
     const count = isCluster ? Number(props.point_count) : 1;
     const cover = byId.value.get(Number(isCluster ? props.cover : props.id));
     const onClick = isCluster
-      ? () => void openCluster(source, Number(props.cluster_id), [lng, lat], count)
+      ? () => void openCluster(source, Number(props.cluster_id))
       : () => openPhoto(Number(props.id));
     const marker = new Marker({ element: markerElement(cover, count, onClick) }).setLngLat([lng, lat]).addTo(instance);
     markers.set(key, marker);
@@ -142,32 +138,49 @@ function updateMarkers() {
   }
 }
 
-/** Zooms into a group, or lists its photos when they share one spot. */
-async function openCluster(source: GeoJSONSource, clusterId: number, center: [number, number], count: number) {
-  const instance = map.value;
-  if (!instance) return;
-  const zoom = await source.getClusterExpansionZoom(clusterId);
-  if (zoom <= CLUSTER_MAX_ZOOM && zoom > instance.getZoom()) {
-    instance.easeTo({ center, zoom });
-    return;
+/** "Paris", "Paris and Brussels", "Indonesia", or "12 photos". */
+function groupTitle(ids: number[]) {
+  const places = new Map<string, number>();
+  const countries = new Set<string>();
+  for (const id of ids) {
+    const item = byId.value.get(id);
+    if (item?.place_name) places.set(item.place_name, (places.get(item.place_name) ?? 0) + 1);
+    if (item?.country_code) countries.add(item.country_code);
   }
-  const leaves = await source.getClusterLeaves(clusterId, PANEL_LIMIT, 0);
+  const names = [...places.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  if (names.length >= 1 && names.length <= 3) {
+    return new Intl.ListFormat(currentLocale(), { type: "conjunction" }).format(names);
+  }
+  if (names.length > 3 && countries.size === 1) {
+    try {
+      const country = new Intl.DisplayNames([currentLocale()], { type: "region" }).of([...countries][0]);
+      if (country) return country;
+    } catch {
+      // Unknown code: fall through to the count.
+    }
+  }
+  return t("map.groupTitle", ids.length);
+}
+
+/** Opens the photos of a group in a photo grid. */
+async function openCluster(source: GeoJSONSource, clusterId: number) {
+  const leaves = await source.getClusterLeaves(clusterId, Infinity, 0);
   const ids = leaves.map((leaf) => Number(leaf.properties?.id));
-  showPanel(ids.map((id) => byId.value.get(id)).filter((item): item is LocatedAsset => Boolean(item)), count);
+  openGroup(ids, groupTitle(ids));
 }
 
-function showPanel(list: LocatedAsset[], total = list.length) {
-  panel.value = list;
-  panelTitle.value = String(total);
+function openGroup(ids: number[], title: string) {
+  mapGroup.value = { ids, title };
+  void router.push("/map/photos");
 }
 
-/** Every photo inside the visible part of the map. */
+/** Every photo inside the visible part of the map, in a photo grid. */
 function photosInView() {
   const instance = map.value;
   if (!instance) return;
   const bounds = instance.getBounds();
   const inside = items.value.filter((item) => bounds.contains([item.longitude, item.latitude]));
-  showPanel(inside.slice(0, PANEL_LIMIT), inside.length);
+  openGroup(inside.map((item) => item.id), t("map.inView"));
 }
 
 function fitAll(instance: MapLibreMap) {
@@ -282,17 +295,6 @@ onBeforeUnmount(() => {
       <div ref="container" class="map-canvas"></div>
       <div v-if="!loading && items.length === 0" class="map-message">{{ $t("map.none") }}</div>
       <div v-if="offline" class="map-message">{{ $t("map.offline") }}</div>
-      <aside v-if="panel" class="map-panel">
-        <div class="map-panel-head">
-          <strong>{{ $t("map.panelTitle", { n: panelTitle }) }}</strong>
-          <button class="ghost" @click="panel = null">{{ $t("common.close") }}</button>
-        </div>
-        <div class="map-panel-grid">
-          <button v-for="item in panel" :key="item.id" class="map-panel-tile" @click="openPhoto(item.id)">
-            <img v-if="item.thumb_path" :src="thumbUrl(item)" alt="" loading="lazy" />
-          </button>
-        </div>
-      </aside>
     </div>
   </div>
 </template>
@@ -328,49 +330,6 @@ onBeforeUnmount(() => {
   margin-left: 6px;
   font-size: 12px;
   color: #6b7280;
-}
-
-.map-panel {
-  width: 340px;
-  border-left: 1px solid #e5e7eb;
-  background: white;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.map-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 14px;
-  border-bottom: 1px solid #e5e7eb;
-}
-
-.map-panel-grid {
-  flex: 1;
-  overflow-y: auto;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  grid-auto-rows: max-content;
-  gap: 3px;
-  padding: 6px;
-}
-
-.map-panel-tile {
-  padding: 0;
-  border: 0;
-  aspect-ratio: 1;
-  background: #e5e7eb;
-  cursor: pointer;
-  overflow: hidden;
-}
-
-.map-panel-tile img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
 }
 
 :deep(.photo-marker) {
