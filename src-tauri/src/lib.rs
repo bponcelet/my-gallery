@@ -10,6 +10,7 @@ mod export;
 mod faces;
 mod fts;
 mod import;
+mod import_jobs;
 mod library;
 mod media;
 mod model_store;
@@ -31,10 +32,12 @@ pub fn run() {
         .manage(import::ImportState::default())
         .manage(sync::SyncEngine::default())
         .manage(analysis::AnalysisEngine::default())
+        .manage(import_jobs::ImportWorker::default())
         .manage(model_store::ModelDownloads::default())
         .setup(|app| {
             sync::start(app.handle().clone());
             analysis::start(app.handle().clone());
+            import_jobs::start(app.handle().clone());
             // Place names (about 150,000 cities) are preloaded in the background.
             if let Ok(dir) = app.path().resolve("resources/places", tauri::path::BaseDirectory::Resource) {
                 places::configure(dir);
@@ -94,7 +97,11 @@ pub fn run() {
             commands::fetch_original,
             commands::clear_original_cache,
             commands::scan_photos_library,
-            commands::import_photos_library,
+            commands::start_photos_import,
+            commands::list_import_jobs,
+            commands::pause_import_job,
+            commands::resume_import_job,
+            commands::cancel_import_job,
             commands::get_analysis_status,
             commands::analyze_now,
             commands::list_ai_models,

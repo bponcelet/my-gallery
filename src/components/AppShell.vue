@@ -14,6 +14,7 @@ import {
   albums,
   initLibrary,
   isLibraryEmpty,
+  libraryPath,
   libraryVersion,
   notifyLibraryChanged,
   requireLibraryPath,
@@ -22,6 +23,8 @@ import { selectedIds } from "../stores/selection";
 import { loadSettings, settings } from "../stores/settings";
 import { activityLabel, refreshStorage, syncStatus, watchSync } from "../stores/storage";
 import { analysisLabel, analysisStatus, watchAnalysis } from "../stores/analysis";
+import { refreshImportJobs, watchImportJobs } from "../stores/importJobs";
+import ImportJobsPanel from "./ImportJobsPanel.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -132,6 +135,7 @@ onMounted(async () => {
   }
   void watchSync();
   void watchAnalysis();
+  void watchImportJobs();
   if (route.name !== "import" && route.name !== "settings") {
     if (isLibraryEmpty.value) {
       await router.replace("/empty");
@@ -184,6 +188,8 @@ watch(libraryVersion, () => {
   void refreshStorage();
 });
 
+watch(libraryPath, () => void refreshImportJobs());
+
 onBeforeUnmount(() => {
   window.removeEventListener("click", closeMenus);
   unlistenDragDrop?.();
@@ -222,6 +228,7 @@ onBeforeUnmount(() => {
         <button class="sidebar-action" @click="newAlbum">{{ $t("nav.newAlbum") }}</button>
       </div>
       <div class="sidebar-footer">
+        <ImportJobsPanel />
         <router-link
           v-if="activity"
           :to="`/settings?tab=${activity.tab}`"

@@ -11,7 +11,7 @@ use std::{collections::HashSet, fs, path::Path, time::Duration};
 use crate::{fts, media, storage};
 
 pub const DB_FILE: &str = "library.sqlite";
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 const BACKUPS_DIR: &str = "backups";
 
 /// Opens (creating if needed) the database of a library and migrates it.
@@ -94,6 +94,7 @@ fn migrate(conn: &Connection, library_root: &Path) -> Result<(), String> {
             10 => migrate_v10_events(&tx)?,
             11 => migrate_v11_event_edits_trips_birthdays(&tx)?,
             12 => migrate_v12_sharing(&tx)?,
+            13 => migrate_v13_import_jobs(&tx)?,
             _ => return Err(format!("Unknown schema version {next}")),
         }
         tx.execute_batch(&format!("PRAGMA user_version = {next}"))
@@ -538,6 +539,35 @@ fn migrate_v12_sharing(conn: &Connection) -> Result<(), String> {
         ",
     )
     .map_err(|e| format!("Add sharing tables: {e}"))
+}
+
+/// Resumable background imports (Apple Photos libraries).
+fn migrate_v13_import_jobs(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "
+        CREATE TABLE IF NOT EXISTS import_jobs (
+          id INTEGER PRIMARY KEY,
+          kind TEXT NOT NULL,
+          source TEXT NOT NULL,
+          name TEXT NOT NULL,
+          options TEXT NOT NULL,
+          status TEXT NOT NULL,
+          phase TEXT,
+          total INTEGER NOT NULL DEFAULT 0,
+          done INTEGER NOT NULL DEFAULT 0,
+          imported INTEGER NOT NULL DEFAULT 0,
+          skipped INTEGER NOT NULL DEFAULT 0,
+          failed INTEGER NOT NULL DEFAULT 0,
+          errors TEXT,
+          error TEXT,
+          import_id INTEGER,
+          created_at TEXT NOT NULL,
+          updated_at TEXT,
+          finished_at TEXT
+        );
+        ",
+    )
+    .map_err(|e| format!("Add import jobs: {e}"))
 }
 
 /// Random-enough identifier (hex) without an extra dependency.

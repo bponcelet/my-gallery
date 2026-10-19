@@ -111,6 +111,20 @@ const fr: Messages<typeof en> = {
     cannotPreview: "Ce fichier ne peut pas être affiché sur cet ordinateur.",
     notFound: "Élément introuvable.",
   },
+  importJobs: {
+    title: "Importation de {name}",
+    reading: "Lecture de la photothèque…",
+    progress: "{done} sur {total}",
+    status: { queued: "En attente", running: "Importation", paused: "En pause", failed: "Arrêtée" },
+    retry: "Réessayer",
+    started: "Importation de « {name} » en arrière-plan. Suivez-la en bas de la barre latérale.",
+    finished: "« {name} » importée : {imported} nouveaux, {skipped} déjà dans la photothèque, {failed} en échec.",
+    failedNotice: "L’importation de « {name} » s’est arrêtée : {error}",
+    cancelTitle: "Arrêter l’importation",
+    cancelConfirm: "Arrêter l’importation de « {name} » ? Les {done} éléments déjà importés restent dans votre photothèque.",
+    stop: "Arrêter",
+    keepGoing: "Continuer",
+  },
   share: {
     button: "Partager…",
     title: "Partager « {title} »",
@@ -484,6 +498,7 @@ const fr: Messages<typeof en> = {
       pickMac: "Choisissez une photothèque Photos",
       pickOther: "Choisissez une photothèque Photos (dossier …photoslibrary)",
       filterName: "Photothèque Photos",
+      background: "L’importation se fait en arrière-plan : vous pouvez continuer à utiliser l’app, la mettre en pause, et elle reprend après un redémarrage.",
     },
   },
   actions: {

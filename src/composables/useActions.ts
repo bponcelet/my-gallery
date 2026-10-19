@@ -312,16 +312,19 @@ export async function chooseApplePhotosLibrary() {
   }
 }
 
+/** Starts the import as a background job: it continues when the dialog
+ * closes, can be paused, and resumes after the app restarts. */
 export async function importApplePhotosLibrary(options: PhotosImportOptions) {
   const path = dialogs.photosLibrary.path;
   dialogs.photosLibrary.open = false;
   try {
-    await runTask(t("actions.tasks.photosImport"), "photos_import", () =>
-      api.importPhotosLibrary(requireLibraryPath(), path, options)
-    );
-  } finally {
-    await Promise.all([notifyLibraryChanged(), refreshStorage()]);
+    const job = await api.startPhotosImport(requireLibraryPath(), path, options);
+    showNotice(t("importJobs.started", { name: job.name }));
+  } catch (error) {
+    showNotice(t("actions.taskError", { task: t("actions.tasks.photosImport"), error: String(error) }));
   }
+  const { refreshImportJobs } = await import("../stores/importJobs");
+  await refreshImportJobs();
 }
 
 export async function rebuildThumbnails() {

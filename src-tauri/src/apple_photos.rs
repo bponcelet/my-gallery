@@ -17,12 +17,14 @@ use std::{
 };
 use walkdir::WalkDir;
 
+#[cfg(test)]
+use crate::models::TaskReport;
 use crate::{
     albums, assets,
     db::{self, table_columns},
     import::{import_one, ImportContext, ImportOutcome},
     media,
-    models::{ImportCandidate, TaskReport},
+    models::ImportCandidate,
 };
 
 /// Seconds between 1970-01-01 and the Core Data epoch (2001-01-01 UTC).
@@ -76,7 +78,7 @@ pub struct PhotosLibrarySummary {
     pub has_metadata: bool,
 }
 
-#[derive(Deserialize, Debug, Clone, Copy)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct PhotosImportOptions {
     /// Import hidden items (as hidden); otherwise skip them.
     pub include_hidden: bool,
@@ -503,8 +505,75 @@ fn apply_metadata(conn: &mut Connection, asset_id: i64, asset: &PhotosAsset, is_
     Ok(())
 }
 
-/// Imports a Photos library into the library at `root`. `on_progress`
-/// receives (done, total).
+/// Items to import with `options`, in a stable order (by file path) so an
+/// interrupted import can resume where it stopped.
+pub fn import_items<'a>(library: &'a PhotosLibrary, options: &PhotosImportOptions) -> Vec<&'a PhotosAsset> {
+    let mut items: Vec<&PhotosAsset> = library.importable(options).collect();
+    items.sort_by(|a, b| a.path.cmp(&b.path));
+    items
+}
+
+/// Records an import session (shown in Imports); returns its id.
+pub fn start_session(conn: &Connection, total: u64) -> Result<i64, String> {
+    conn.execute(
+        "INSERT INTO imports (library_id, started_at, status, files_scanned, files_imported, duplicates_skipped)
+         VALUES (1, ?1, 'running', ?2, 0, 0)",
+        (Local::now().to_rfc3339(), total as i64),
+    )
+    .map_err(|e| format!("Record import: {e}"))?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn finish_session(conn: &Connection, import_id: i64, imported: u64, skipped: u64, status: &str) -> Result<(), String> {
+    conn.execute(
+        "UPDATE imports SET completed_at = ?1, files_imported = ?2, duplicates_skipped = ?3, status = ?4 WHERE id = ?5",
+        (Local::now().to_rfc3339(), imported as i64, skipped as i64, status, import_id),
+    )
+    .map(|_| ())
+    .map_err(|e| format!("Record import: {e}"))
+}
+
+/// Imports one item (with its metadata and albums). Returns whether it was
+/// new to the library. `album_ids` caches album ids across items.
+pub fn import_item(
+    conn: &mut Connection,
+    root: &Path,
+    item: &PhotosAsset,
+    options: &PhotosImportOptions,
+    context: ImportContext,
+    album_ids: &mut HashMap<String, i64>,
+) -> Result<bool, String> {
+    let sha256 = media::compute_sha256(&item.path)?;
+    let candidate = ImportCandidate {
+        source_path: crate::storage::path_string(&item.path),
+        sha256,
+        media_type: item.media_type.into(),
+        file_name: Some(item.file_name.clone()),
+    };
+    let (asset_id, is_new) = match import_one(conn, root, &candidate, context)? {
+        ImportOutcome::Imported(id) => (id, true),
+        ImportOutcome::Duplicate(id) => (id, false),
+    };
+    apply_metadata(conn, asset_id, item, is_new)?;
+    if options.albums {
+        for name in &item.albums {
+            let album_id = match album_ids.get(name) {
+                Some(id) => *id,
+                None => {
+                    let id = albums::find_or_create(conn, name)?;
+                    album_ids.insert(name.clone(), id);
+                    id
+                }
+            };
+            albums::add_assets(conn, album_id, &[asset_id])?;
+        }
+    }
+    Ok(is_new)
+}
+
+/// Imports a whole Photos library at once (the app uses resumable import
+/// jobs, see `import_jobs`). `on_progress` receives (done, total).
+#[cfg(test)]
 pub fn import(
     conn: &mut Connection,
     root: &Path,
@@ -513,60 +582,21 @@ pub fn import(
     copy_files: bool,
     mut on_progress: impl FnMut(u64, u64),
 ) -> Result<TaskReport, String> {
-    let items: Vec<&PhotosAsset> = library.importable(options).collect();
+    let items = import_items(library, options);
     let total = items.len() as u64;
-    conn.execute(
-        "INSERT INTO imports (library_id, started_at, status, files_scanned, files_imported, duplicates_skipped)
-         VALUES (1, ?1, 'running', ?2, 0, 0)",
-        (Local::now().to_rfc3339(), total as i64),
-    )
-    .map_err(|e| format!("Record import: {e}"))?;
-    let context = ImportContext { copy_files, import_id: Some(conn.last_insert_rowid()) };
-
+    let import_id = start_session(conn, total)?;
+    let context = ImportContext { copy_files, import_id: Some(import_id) };
     let mut report = TaskReport::default();
-    let mut album_ids: HashMap<String, i64> = HashMap::new();
+    let mut album_ids = HashMap::new();
     for (done, item) in items.into_iter().enumerate() {
-        let result = media::compute_sha256(&item.path).and_then(|sha256| {
-            let candidate = ImportCandidate {
-                source_path: crate::storage::path_string(&item.path),
-                sha256,
-                media_type: item.media_type.into(),
-                file_name: Some(item.file_name.clone()),
-            };
-            let outcome = import_one(conn, root, &candidate, context)?;
-            let (asset_id, is_new) = match outcome {
-                ImportOutcome::Imported(id) => (id, true),
-                ImportOutcome::Duplicate(id) => (id, false),
-            };
-            apply_metadata(conn, asset_id, item, is_new)?;
-            if options.albums {
-                for name in &item.albums {
-                    let album_id = match album_ids.get(name) {
-                        Some(id) => *id,
-                        None => {
-                            let id = albums::find_or_create(conn, name)?;
-                            album_ids.insert(name.clone(), id);
-                            id
-                        }
-                    };
-                    albums::add_assets(conn, album_id, &[asset_id])?;
-                }
-            }
-            Ok(is_new)
-        });
-        match result {
+        match import_item(conn, root, item, options, context, &mut album_ids) {
             Ok(true) => report.succeeded += 1,
             Ok(false) => report.skipped += 1,
             Err(err) => report.failed.push(format!("{}: {err}", item.file_name)),
         }
         on_progress(done as u64 + 1, total);
     }
-
-    conn.execute(
-        "UPDATE imports SET completed_at = ?1, files_imported = ?2, duplicates_skipped = ?3, status = 'success' WHERE id = ?4",
-        (Local::now().to_rfc3339(), report.succeeded as i64, report.skipped as i64, context.import_id),
-    )
-    .map_err(|e| format!("Record import: {e}"))?;
+    finish_session(conn, import_id, report.succeeded, report.skipped, "success")?;
     Ok(report)
 }
 

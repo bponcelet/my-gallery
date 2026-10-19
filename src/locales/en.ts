@@ -107,6 +107,20 @@ export default {
     cannotPreview: "This file cannot be previewed on this computer.",
     notFound: "Asset not found.",
   },
+  importJobs: {
+    title: "Importing {name}",
+    reading: "Reading the library…",
+    progress: "{done} of {total}",
+    status: { queued: "Waiting", running: "Importing", paused: "Paused", failed: "Stopped" },
+    retry: "Retry",
+    started: "Importing “{name}” in the background. Follow it at the bottom of the sidebar.",
+    finished: "“{name}” imported: {imported} new, {skipped} already in the library, {failed} failed.",
+    failedNotice: "The import of “{name}” stopped: {error}",
+    cancelTitle: "Stop Import",
+    cancelConfirm: "Stop importing “{name}”? The {done} items already imported stay in your library.",
+    stop: "Stop Import",
+    keepGoing: "Keep Importing",
+  },
   share: {
     button: "Share…",
     title: "Share “{title}”",
@@ -480,6 +494,7 @@ export default {
       pickMac: "Choose a Photos library",
       pickOther: "Choose a Photos library (…photoslibrary folder)",
       filterName: "Photos Library",
+      background: "The import runs in the background: you can keep using the app, pause it, and it continues after a restart.",
     },
   },
   actions: {

@@ -16,10 +16,15 @@ const importCount = computed(() => {
 function close() {
   state.open = false;
 }
+
+/** Clicking outside does not abandon the dialog while the library is read. */
+function closeFromOutside() {
+  if (state.summary || state.error) close();
+}
 </script>
 
 <template>
-  <div v-if="state.open" class="modal-backdrop" @click="close">
+  <div v-if="state.open" class="modal-backdrop" @click="closeFromOutside">
     <div class="modal-card photos-dialog" @click.stop>
       <h3>{{ $t("dialogs.photos.title") }}</h3>
       <p class="settings-path">{{ state.path }}</p>
@@ -59,6 +64,7 @@ function close() {
           {{ settings.copy_files_on_import ? $t("dialogs.photos.copied") : $t("dialogs.photos.referenced") }}
           {{ $t("dialogs.photos.note") }}
         </p>
+        <p class="settings-subtitle">{{ $t("dialogs.photos.background") }}</p>
       </template>
 
       <div class="detail-actions dialog-actions">

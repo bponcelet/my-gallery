@@ -377,6 +377,26 @@ export type PhotosLibrarySummary = {
   has_metadata: boolean;
 };
 
+/** A background import saved in the library (resumes after a restart). */
+export type ImportJob = {
+  id: number;
+  kind: string;
+  source: string;
+  name: string;
+  status: "queued" | "running" | "paused" | "done" | "failed" | "cancelled";
+  /** `reading` while the source is read, then `importing`. */
+  phase: string | null;
+  total: number;
+  done: number;
+  imported: number;
+  skipped: number;
+  failed: number;
+  errors: string[];
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+};
+
 export type PhotosImportOptions = {
   include_hidden: boolean;
   albums: boolean;
@@ -577,6 +597,11 @@ export const api = {
 
   scanPhotosLibrary: (photosPath: string) =>
     invoke<PhotosLibrarySummary>("scan_photos_library", { photosPath }),
-  importPhotosLibrary: (libraryPath: string, photosPath: string, options: PhotosImportOptions) =>
-    invoke<TaskReport>("import_photos_library", { libraryPath, photosPath, options }),
+  /** Saves the import as a background job and starts it. */
+  startPhotosImport: (libraryPath: string, photosPath: string, options: PhotosImportOptions) =>
+    invoke<ImportJob>("start_photos_import", { libraryPath, photosPath, options }),
+  listImportJobs: (libraryPath: string) => invoke<ImportJob[]>("list_import_jobs", { libraryPath }),
+  pauseImportJob: (libraryPath: string, jobId: number) => invoke<void>("pause_import_job", { libraryPath, jobId }),
+  resumeImportJob: (libraryPath: string, jobId: number) => invoke<void>("resume_import_job", { libraryPath, jobId }),
+  cancelImportJob: (libraryPath: string, jobId: number) => invoke<void>("cancel_import_job", { libraryPath, jobId }),
 };

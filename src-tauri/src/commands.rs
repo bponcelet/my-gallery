@@ -16,6 +16,7 @@ use crate::{
     db,
     export::{self, ExportOptions},
     import::{self, ImportJobState, ImportState},
+    import_jobs::{self, ImportJob, ImportWorker},
     library,
     model_store::{self, ModelDownloads, ModelInfo, ModelProgress},
     semantic,
@@ -563,24 +564,41 @@ pub async fn scan_photos_library(photos_path: String) -> Result<apple_photos::Ph
     blocking(move || Ok(apple_photos::read(&PathBuf::from(photos_path))?.summary())).await
 }
 
-#[tauri::command]
-pub async fn import_photos_library(
-    app: tauri::AppHandle,
+/// Saves a Photos library import as a background job and starts it; it
+/// continues when dialogs close and after the app restarts.
+#[tauri::command(async)]
+pub fn start_photos_import(
+    worker: State<'_, ImportWorker>,
     library_path: String,
     photos_path: String,
     options: apple_photos::PhotosImportOptions,
-) -> Result<TaskReport, String> {
-    blocking(move || {
-        let copy_files = config::settings(&app)?.copy_files_on_import;
-        let root = PathBuf::from(library_path);
-        let library = apple_photos::read(&PathBuf::from(photos_path))?;
-        let report = apple_photos::import(&mut db::open(&root)?, &root, &library, &options, copy_files, |done, total| {
-            emit_task_progress(&app, "photos_import", done, total);
-        })?;
-        library_items_changed(&app);
-        Ok(report)
-    })
-    .await
+) -> Result<ImportJob, String> {
+    let conn = db::open(&PathBuf::from(library_path))?;
+    let job_id = import_jobs::create_photos_import(&conn, &PathBuf::from(photos_path), options)?;
+    worker.wake();
+    import_jobs::get(&conn, job_id)?.ok_or_else(|| "Import job not saved".to_string())
+}
+
+#[tauri::command(async)]
+pub fn list_import_jobs(library_path: String) -> Result<Vec<ImportJob>, String> {
+    import_jobs::list(&db::open(&PathBuf::from(library_path))?)
+}
+
+#[tauri::command(async)]
+pub fn pause_import_job(library_path: String, job_id: i64) -> Result<(), String> {
+    import_jobs::pause(&db::open(&PathBuf::from(library_path))?, job_id)
+}
+
+#[tauri::command(async)]
+pub fn resume_import_job(worker: State<'_, ImportWorker>, library_path: String, job_id: i64) -> Result<(), String> {
+    import_jobs::resume(&db::open(&PathBuf::from(library_path))?, job_id)?;
+    worker.wake();
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn cancel_import_job(library_path: String, job_id: i64) -> Result<(), String> {
+    import_jobs::cancel(&db::open(&PathBuf::from(library_path))?, job_id)
 }
 
 // ---------------------------------------------------------------------------
