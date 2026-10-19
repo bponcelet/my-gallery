@@ -58,6 +58,10 @@ watch(
   display: grid;
   gap: 16px;
   align-content: start;
+  /* Rows as tall as their cards: the cards clip their content, so without
+     this the rows of a long timeline are squeezed into the visible height
+     and the cards overlap. */
+  grid-auto-rows: max-content;
   margin: 0 -28px -24px;
   padding: 0 28px 24px;
 }
