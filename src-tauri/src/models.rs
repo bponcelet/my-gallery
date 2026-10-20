@@ -164,6 +164,13 @@ pub enum Granularity {
     Day,
 }
 
+/// A thumbnail of a timeline group, for the hover preview of its card.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct TimelineSample {
+    pub thumb_path: String,
+    pub thumb_version: i64,
+}
+
 /// A contiguous run of assets sharing a year, month or day.
 #[derive(Serialize, Debug, PartialEq)]
 pub struct TimelineGroup {

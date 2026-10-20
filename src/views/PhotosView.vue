@@ -209,6 +209,13 @@ watch([showCards, effectiveMode, () => (query.value ? queryKey(query.value) : ""
 
 /** Index the grid scrolls to when it appears after picking a month. */
 const gridInitialIndex = ref<number | null>(null);
+/** Thumbnails for the hover preview of a Years/Months card. */
+function loadCardSamples(group: TimelineGroup) {
+  if (!query.value) return Promise.resolve([]);
+  const granularity = effectiveMode.value === "years" ? "year" : "month";
+  return api.timelineSamples(requireLibraryPath(), query.value, granularity, group.key, 40);
+}
+
 function onCardSelect(group: TimelineGroup) {
   if (effectiveMode.value === "years") {
     cardFocusKey.value = group.key;
@@ -485,6 +492,7 @@ onBeforeUnmount(() => {
       :groups="cardGroups"
       :granularity="effectiveMode === 'years' ? 'year' : 'month'"
       :focus-key="cardFocusKey"
+      :load-samples="loadCardSamples"
       @select="onCardSelect"
     />
     <div v-else-if="feed.isLoaded.value && feed.count.value === 0" class="photos-empty">

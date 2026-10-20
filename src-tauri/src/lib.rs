@@ -60,6 +60,7 @@ pub fn run() {
             commands::get_asset,
             commands::get_asset_neighbors,
             commands::get_timeline,
+            commands::timeline_samples,
             commands::list_imports,
             commands::list_albums,
             commands::create_album,

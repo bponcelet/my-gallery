@@ -29,6 +29,9 @@ export type AssetQuery = {
 
 export type Granularity = "year" | "month" | "day";
 
+/** A thumbnail of a Years/Months card, for its hover preview. */
+export type TimelineSample = { thumb_path: string; thumb_version: number };
+
 export type AssetTile = {
   id: number;
   file_name: string;
@@ -465,6 +468,9 @@ export const api = {
     invoke<AssetSummary | null>("get_asset", { libraryPath, assetId }),
   getAssetNeighbors: (libraryPath: string, query: AssetQuery, assetId: number) =>
     invoke<AssetNeighbors>("get_asset_neighbors", { libraryPath, query, assetId }),
+  /** Up to `limit` thumbnails of a card, evenly spread from its first to its last item. */
+  timelineSamples: (libraryPath: string, query: AssetQuery, granularity: Granularity, key: string, limit: number) =>
+    invoke<TimelineSample[]>("timeline_samples", { libraryPath, query, granularity, key, limit }),
   getTimeline: (libraryPath: string, query: AssetQuery, granularity: Granularity, withCovers: boolean) =>
     invoke<TimelineGroup[]>("get_timeline", { libraryPath, query, granularity, withCovers }),
   listImports: (libraryPath: string) =>

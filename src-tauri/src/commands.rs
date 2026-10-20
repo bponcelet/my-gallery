@@ -25,7 +25,7 @@ use crate::{
     sharing::{self, gallery::GalleryText, Automation, PersonGroup, ShareMethod, SharePack, ShareSuggestion},
     models::{
         AlbumSummary, AssetNeighbors, AssetQuery, AssetSummary, AssetTile, DateAdjustment,
-        Granularity, ImportCandidate, LocatedAsset, ImportOptions, ImportProgress, ImportScanResult, ImportStatus,
+        Granularity, ImportCandidate, LocatedAsset, TimelineSample, ImportOptions, ImportProgress, ImportScanResult, ImportStatus,
         ImportSummary, LibraryInit, ScanProgress, TaskProgress, TaskReport, ThumbnailRequest,
         TimelineGroup,
     },
@@ -157,6 +157,22 @@ pub fn list_assets(
     let conn = db::open(&root)?;
     let query = with_content_matches(&app, &conn, &root, query);
     assets::list_tiles(&conn, &root, &query, offset.max(0), limit.clamp(0, MAX_PAGE_SIZE))
+}
+
+/// Thumbnails of one Years/Months card for its hover preview.
+#[tauri::command(async)]
+pub fn timeline_samples(
+    app: tauri::AppHandle,
+    library_path: String,
+    query: AssetQuery,
+    granularity: Granularity,
+    key: String,
+    limit: usize,
+) -> Result<Vec<TimelineSample>, String> {
+    let root = PathBuf::from(library_path);
+    let conn = db::open(&root)?;
+    let query = with_content_matches(&app, &conn, &root, query);
+    assets::timeline_samples(&conn, &root, &query, granularity, &key, limit.clamp(1, 200))
 }
 
 /// Items of a view that have GPS coordinates, for the map.

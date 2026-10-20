@@ -9,6 +9,7 @@ use crate::{
     faces, fts, media,
     models::{
         AssetCopy, AssetNeighbors, AssetQuery, AssetScope, AssetSummary, AssetTile, DateAdjustment, LocatedAsset,
+        TimelineSample,
         Granularity, MediaFilter, TimelineGroup,
     },
     storage,
@@ -326,6 +327,53 @@ pub fn neighbors(conn: &Connection, query: &AssetQuery, asset_id: i64) -> Result
 
 /// Groups the assets of a query by year, month or day, in display order.
 /// Covers (first thumbnail of each group) are only looked up when requested.
+/// Up to `limit` thumbnails of one timeline group, evenly spread from its
+/// first to its last item in time (for the hover preview of its card).
+pub fn timeline_samples(
+    conn: &Connection,
+    root: &Path,
+    query: &AssetQuery,
+    granularity: Granularity,
+    key: &str,
+    limit: usize,
+) -> Result<Vec<TimelineSample>, String> {
+    let sql = QuerySql::new(query);
+    let prefix_len = match granularity {
+        Granularity::Year => 4,
+        Granularity::Month => 7,
+        Granularity::Day => 10,
+    };
+    // Oldest first whatever the view's sort order: left is the start.
+    let reversed = sql.descending;
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT v.rel_path, a.thumb_version FROM {} {THUMB_JOIN}
+             WHERE {} AND substr({}, 1, {prefix_len}) = :group AND v.rel_path IS NOT NULL {}",
+            sql.from,
+            sql.filter,
+            sql.sort_key,
+            sql.order_by(reversed)
+        ))
+        .map_err(|e| format!("Prepare timeline samples: {e}"))?;
+    let all: Vec<(String, i64)> = stmt
+        .query_map(sql.bind(&[(":group", &key)]).as_slice(), |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|e| format!("Query timeline samples: {e}"))?
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("Read timeline sample: {e}"))?;
+    let picked: Vec<usize> = if all.len() <= limit {
+        (0..all.len()).collect()
+    } else if limit <= 1 {
+        vec![0]
+    } else {
+        // First and last always included, the others evenly in between.
+        (0..limit).map(|i| i * (all.len() - 1) / (limit - 1)).collect()
+    };
+    Ok(picked
+        .into_iter()
+        .map(|i| TimelineSample { thumb_path: resolve_string(root, &all[i].0), thumb_version: all[i].1 })
+        .collect())
+}
+
 pub fn timeline_groups(
     conn: &Connection,
     root: &Path,
@@ -934,6 +982,31 @@ pub mod tests {
         let videos = AssetQuery { filter: MediaFilter::Videos, ..library() };
         assert_eq!(list_ids(&conn, &videos, 0, 10)?, vec![b]);
         assert_eq!(list_ids(&conn, &AssetQuery::scope(AssetScope::Videos), 0, 10)?, vec![b]);
+        Ok(())
+    }
+
+    #[test]
+    fn timeline_samples_go_from_first_to_last() -> Result<(), String> {
+        let temp = tempdir().map_err(|e| e.to_string())?;
+        let mut conn = db::create(temp.path())?;
+        for day in 1..=10 {
+            let id = seed(&mut conn, &format!("{day:04x}"), &format!("2024-05-{day:02}T10:00:00+00:00"), "image");
+            set_variant(&conn, id, "medium_thumb", &format!("thumbs-medium/{day:02}.jpg"))?;
+        }
+        seed(&mut conn, "ffff", "2023-01-01T10:00:00+00:00", "image");
+        let names = |samples: Vec<TimelineSample>| -> Vec<String> {
+            samples
+                .iter()
+                .map(|s| Path::new(&s.thumb_path).file_stem().unwrap().to_string_lossy().to_string())
+                .collect()
+        };
+        // Oldest first even when the view shows the newest first.
+        let newest = AssetQuery { newest_first: true, ..library() };
+        let four = timeline_samples(&conn, temp.path(), &newest, Granularity::Month, "2024-05", 4)?;
+        assert_eq!(names(four), vec!["01", "04", "07", "10"]);
+        let all = timeline_samples(&conn, temp.path(), &library(), Granularity::Year, "2024", 40)?;
+        assert_eq!(all.len(), 10);
+        assert!(timeline_samples(&conn, temp.path(), &library(), Granularity::Year, "2023", 40)?.is_empty(), "no thumbnail");
         Ok(())
     }
 
