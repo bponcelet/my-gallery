@@ -216,6 +216,12 @@ function loadCardSamples(group: TimelineGroup) {
   return api.timelineSamples(requireLibraryPath(), query.value, granularity, group.key, 40);
 }
 
+/** Current index of an item in this view (to restore the scroll position). */
+async function resolveIndex(id: number) {
+  if (!query.value) return null;
+  return (await api.getAssetNeighbors(requireLibraryPath(), query.value, id)).index;
+}
+
 function onCardSelect(group: TimelineGroup) {
   if (effectiveMode.value === "years") {
     cardFocusKey.value = group.key;
@@ -509,6 +515,7 @@ onBeforeUnmount(() => {
       :square="settings.square_thumbnails"
       :focus-index="focusIndex"
       :initial-index="gridInitialIndex"
+      :resolve-index="resolveIndex"
       :scroll-key="`${route.fullPath}:${effectiveMode}:${search}`"
       @range="feed.ensureRange"
       @tile-click="onTileClick"

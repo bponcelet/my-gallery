@@ -1,8 +1,40 @@
 <script lang="ts">
-/** Scroll offsets per `scrollKey`, kept across component instances. */
-const scrollPositions = new Map<string, number>();
-
 export type GridSection = { start: number; count: number; label: string };
+
+/**
+ * Where a grid was left: the item at the top of the view and how far into
+ * its row (in rows), plus its id to find it again if items were added
+ * before it. Unlike a pixel offset, it survives tile size and window
+ * changes. Kept per `scrollKey` across navigation and app restarts.
+ */
+type GridAnchor = { index: number; fraction: number; id?: number };
+
+const STORAGE_KEY = "grid-positions";
+const MAX_SAVED = 50;
+const positions = loadPositions();
+let saveTimer = 0;
+
+function loadPositions(): Map<string, GridAnchor> {
+  try {
+    return new Map(Object.entries(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}")));
+  } catch {
+    return new Map();
+  }
+}
+
+function rememberPosition(key: string, anchor: GridAnchor) {
+  positions.delete(key);
+  positions.set(key, anchor);
+  while (positions.size > MAX_SAVED) positions.delete(positions.keys().next().value!);
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(positions)));
+    } catch {
+      // Storage unavailable: positions are kept for this session only.
+    }
+  }, 500);
+}
 </script>
 
 <script setup lang="ts">
@@ -24,6 +56,8 @@ const props = withDefaults(
     focusIndex?: number | null;
     /** Index to scroll to when the grid first shows data (overrides the saved position). */
     initialIndex?: number | null;
+    /** Current index of an item id (to find the remembered item again). */
+    resolveIndex?: (id: number) => Promise<number | null>;
   }>(),
   {
     selectedIds: () => new Set<number>(),
@@ -32,6 +66,7 @@ const props = withDefaults(
     square: false,
     focusIndex: null,
     initialIndex: null,
+    resolveIndex: undefined,
   }
 );
 
@@ -63,6 +98,13 @@ const scrollTop = ref(0);
 let resizeObserver: ResizeObserver | null = null;
 let scrollRaf = 0;
 let positioned = false;
+/** Item at the top of the view; restored when the layout changes. */
+let anchor: GridAnchor | null = null;
+/** Offset set by `applyAnchor`: its scroll event keeps the anchor as is. */
+let appliedTop = -1;
+/** Positions are recorded only once the initial one is restored, so an early
+ * scroll event cannot overwrite the remembered position. */
+let ready = false;
 
 const columns = computed(() =>
   Math.max(1, Math.floor((width.value + GAP) / (props.tileSize + GAP)))
@@ -185,6 +227,29 @@ function scrollIndexIntoView(index: number, alignStart = false) {
   scrollTop.value = el.scrollTop;
 }
 
+/** The first item of the top row in view, and how far into that row. */
+function computeAnchor(): GridAnchor | null {
+  const rows = layout.value.rows;
+  for (let i = firstRowBelow(scrollTop.value + 1); i < rows.length; i++) {
+    const row = rows[i];
+    if (row.kind !== "tiles") continue;
+    const fraction = (scrollTop.value - row.top) / rowHeight.value;
+    const id = props.tileAt(row.start)?.id ?? (anchor?.index === row.start ? anchor.id : undefined);
+    return { index: row.start, fraction, id };
+  }
+  return null;
+}
+
+/** Scrolls so the anchored item is back at the top of the view. */
+function applyAnchor(target: GridAnchor) {
+  const el = scroller.value;
+  if (!el || props.count === 0) return;
+  const top = tileTop(Math.min(target.index, props.count - 1));
+  if (top === null) return;
+  el.scrollTop = Math.max(0, top + target.fraction * rowHeight.value);
+  scrollTop.value = appliedTop = el.scrollTop;
+}
+
 function measure() {
   if (canvas.value) width.value = canvas.value.clientWidth;
   if (scroller.value) viewportHeight.value = scroller.value.clientHeight;
@@ -196,24 +261,38 @@ function onScroll() {
     scrollRaf = 0;
     if (!scroller.value) return;
     scrollTop.value = scroller.value.scrollTop;
-    scrollPositions.set(props.scrollKey, scrollTop.value);
+    if (scrollTop.value === appliedTop || !ready) return;
+    appliedTop = -1;
+    anchor = computeAnchor();
+    if (anchor) rememberPosition(props.scrollKey, anchor);
   });
 }
 
-/** Initial position: the requested index, or the remembered offset. */
+/** Initial position: the requested index, or the remembered item. */
 async function positionOnce() {
   if (positioned || !scroller.value || props.count === 0 || width.value === 0) return;
   positioned = true;
   await nextTick();
   if (props.initialIndex !== null && props.initialIndex !== undefined) {
     scrollIndexIntoView(props.initialIndex, true);
+    anchor = computeAnchor();
+    ready = true;
     return;
   }
-  const saved = scrollPositions.get(props.scrollKey);
-  if (saved !== undefined && scroller.value) {
-    scroller.value.scrollTop = saved;
-    scrollTop.value = scroller.value.scrollTop;
+  const saved = positions.get(props.scrollKey);
+  if (!saved) {
+    ready = true;
+    return;
   }
+  let index = saved.index;
+  if (saved.id !== undefined && props.resolveIndex) {
+    // Items added before it (e.g. newest first) moved it: find it by id.
+    const found = await props.resolveIndex(saved.id).catch(() => null);
+    if (found !== null) index = found;
+  }
+  anchor = { ...saved, index };
+  applyAnchor(anchor);
+  ready = true;
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -274,9 +353,18 @@ function formatDuration(seconds: number | null) {
 
 watch(() => props.scrollKey, () => {
   positioned = false;
+  ready = false;
   positionOnce();
 });
 watch([() => props.count, width], () => positionOnce());
+// Zoom slider, square tiles or window resize: keep the same photos in view.
+watch(
+  [columns, rowHeight],
+  () => {
+    if (positioned && anchor) applyAnchor(anchor);
+  },
+  { flush: "post" }
+);
 watch(
   () => props.focusIndex,
   (index) => {

@@ -201,12 +201,21 @@ pub fn list_tiles(
     limit: i64,
 ) -> Result<Vec<AssetTile>, String> {
     let sql = QuerySql::new(query);
+    // Two steps: the page's ids (read from an index, cheap to skip over),
+    // then the tile details for those ids only. A single query would build
+    // every skipped row (joins included) before reaching a deep offset.
+    let dir = if sql.descending { "DESC" } else { "ASC" };
     let mut stmt = conn
         .prepare_cached(&format!(
-            "SELECT {TILE_COLUMNS} FROM {} {THUMB_JOIN} WHERE {} {} LIMIT :limit OFFSET :offset",
-            sql.from,
-            sql.filter,
-            sql.order_by(false)
+            "WITH page AS (
+               SELECT a.id AS page_id, {key} AS page_key FROM {from} WHERE {filter} {order} LIMIT :limit OFFSET :offset
+             )
+             SELECT {TILE_COLUMNS} FROM page JOIN assets a ON a.id = page.page_id {THUMB_JOIN}
+             ORDER BY page.page_key {dir}, page.page_id {dir}",
+            key = sql.sort_key,
+            from = sql.from,
+            filter = sql.filter,
+            order = sql.order_by(false),
         ))
         .map_err(|e| format!("Prepare list assets: {e}"))?;
     let rows = stmt

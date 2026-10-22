@@ -21,6 +21,7 @@ import {
 } from "../stores/library";
 import { selectedIds } from "../stores/selection";
 import { loadSettings, settings } from "../stores/settings";
+import { startRoute } from "../stores/view";
 import { activityLabel, refreshStorage, syncStatus, watchSync } from "../stores/storage";
 import { analysisLabel, analysisStatus, watchAnalysis } from "../stores/analysis";
 import { refreshImportJobs, watchImportJobs } from "../stores/importJobs";
@@ -140,8 +141,9 @@ onMounted(async () => {
   if (route.name !== "import" && route.name !== "settings") {
     if (isLibraryEmpty.value) {
       await router.replace("/empty");
-    } else if (route.path === "/" || route.path === "/empty") {
-      await router.replace("/library");
+    } else if (route.path === "/" || route.path === "/empty" || route.path === "/library") {
+      // Startup: reopen the view the app was closed on.
+      await router.replace(startRoute());
     }
   }
   await rebuildMenu();

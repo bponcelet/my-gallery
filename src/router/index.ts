@@ -1,4 +1,5 @@
 import { createRouter, createWebHashHistory } from "vue-router";
+import { rememberRoute } from "../stores/view";
 import DetailView from "../views/DetailView.vue";
 import EmptyView from "../views/EmptyView.vue";
 import EventsView from "../views/EventsView.vue";
@@ -36,5 +37,8 @@ const router = createRouter({
     { path: "/settings", name: "settings", component: SettingsView },
   ],
 });
+
+// Reopen the last view at the next start.
+router.afterEach((to) => rememberRoute(to.name, to.fullPath));
 
 export default router;
