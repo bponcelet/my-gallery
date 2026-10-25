@@ -176,6 +176,28 @@ export type PersonSummary = {
   birthday: string | null;
 };
 
+export type DuplicateItem = {
+  id: number;
+  file_name: string;
+  media_type: MediaType;
+  format: string | null;
+  width: number | null;
+  height: number | null;
+  file_size: number | null;
+  duration: number | null;
+  captured_at: string | null;
+  favorite: boolean;
+  thumb_path: string | null;
+  thumb_version: number;
+};
+
+export type DuplicateSet = {
+  /** `copies`: the same shot in another format, size or file; `shots`: separate near-identical shots. */
+  kind: "copies" | "shots";
+  /** The suggested item to keep first. */
+  items: DuplicateItem[];
+};
+
 export type EventSummary = {
   id: number;
   /** User title; otherwise composed from kind, place and date. */
@@ -562,6 +584,13 @@ export const api = {
   downloadModel: (modelId: string) => invoke<void>("download_model", { modelId }),
   cancelModelDownload: (modelId: string) => invoke<void>("cancel_model_download", { modelId }),
   deleteModel: (modelId: string) => invoke<void>("delete_model", { modelId }),
+  listDuplicates: (libraryPath: string) => invoke<DuplicateSet[]>("list_duplicates", { libraryPath }),
+  /** Keeps one item of each set; the others go to Recently Deleted. */
+  mergeDuplicates: (libraryPath: string, merges: { keep: number; others: number[] }[]) =>
+    invoke<void>("merge_duplicates", { libraryPath, merges }),
+  /** "Not duplicates": these items are not shown together again. */
+  dismissDuplicates: (libraryPath: string, assetIds: number[]) =>
+    invoke<void>("dismiss_duplicates", { libraryPath, assetIds }),
   listPeople: (libraryPath: string) => invoke<PersonSummary[]>("list_people", { libraryPath }),
   /** Returns the id of another person with this name (nothing renamed), or null. */
   renamePerson: (libraryPath: string, personId: number, name: string) =>

@@ -30,7 +30,7 @@ export const libraryMode = ref<LibraryMode>(
 watch(libraryMode, (mode) => store(MODE_KEY, mode));
 
 /** Views reopened at startup (others, like a photo or Settings, are not). */
-const REOPENED = ["library", "favorites", "videos", "raw", "album", "events", "event", "trip", "people", "person", "map"];
+const REOPENED = ["library", "favorites", "videos", "raw", "album", "events", "event", "trip", "people", "person", "map", "duplicates"];
 
 export function rememberRoute(name: string | symbol | null | undefined, fullPath: string) {
   if (typeof name === "string" && REOPENED.includes(name)) store(ROUTE_KEY, fullPath);

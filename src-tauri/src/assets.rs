@@ -902,6 +902,9 @@ pub fn purge_deleted(
             "DELETE FROM asset_copies WHERE asset_id = ?1",
             "DELETE FROM asset_analysis WHERE asset_id = ?1",
             "DELETE FROM asset_embeddings WHERE asset_id = ?1",
+            "DELETE FROM asset_fingerprints WHERE asset_id = ?1",
+            "DELETE FROM duplicate_pairs WHERE a = ?1 OR b = ?1",
+            "DELETE FROM duplicate_dismissals WHERE a = ?1 OR b = ?1",
             "DELETE FROM assets WHERE id = ?1",
         ] {
             tx.execute(table_sql, [asset_id])

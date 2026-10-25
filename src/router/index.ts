@@ -1,6 +1,7 @@
 import { createRouter, createWebHashHistory } from "vue-router";
 import { rememberRoute } from "../stores/view";
 import DetailView from "../views/DetailView.vue";
+import DuplicatesView from "../views/DuplicatesView.vue";
 import EmptyView from "../views/EmptyView.vue";
 import EventsView from "../views/EventsView.vue";
 import ImportsView from "../views/ImportsView.vue";
@@ -30,6 +31,7 @@ const router = createRouter({
     { path: "/events/:id", name: "event", component: PhotosView, meta: { scope: "event" } },
     { path: "/trips/:id", name: "trip", component: PhotosView, meta: { scope: "trip" } },
     { path: "/people", name: "people", component: PeopleView },
+    { path: "/duplicates", name: "duplicates", component: DuplicatesView },
     { path: "/people/:id", name: "person", component: PhotosView, meta: { scope: "person" } },
     { path: "/imports/:id", name: "import-session", component: PhotosView, meta: { scope: "import" } },
     { path: "/detail/:id", name: "detail", component: DetailView },

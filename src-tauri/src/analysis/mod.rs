@@ -17,13 +17,13 @@ use serde::Serialize;
 use std::{
     path::Path,
     sync::{Condvar, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{Emitter, Manager};
 
 use crate::{
     config::{self, Settings},
-    db, events, faces, media, places, semantic, sharing, storage,
+    db, duplicates, events, faces, media, places, semantic, sharing, storage,
 };
 
 /// Background runs happen at least this often.
@@ -34,9 +34,9 @@ const BATTERY_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const STARTUP_DELAY: Duration = Duration::from_secs(5);
 /// Items per batch: pausing takes effect between batches.
 const BATCH_SIZE: i64 = 16;
-/// `finish` also runs after this many items, so results (e.g. people) show
+/// `finish` also runs this often during a run, so results (e.g. people) show
 /// up while a large library is still being analyzed.
-const FINISH_EVERY: u64 = 256;
+const FINISH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 /// A library item to analyze.
 #[derive(Debug, Clone)]
@@ -94,6 +94,8 @@ pub trait Analyzer: Send + Sync {
 /// Analyzers of the app, in run order.
 fn registered(models_dir: &Path) -> Vec<Box<dyn Analyzer>> {
     vec![
+        // Fast (small thumbnails): duplicates are found first.
+        Box::new(duplicates::DuplicateAnalyzer),
         Box::new(semantic::ContentAnalyzer { models_dir: models_dir.to_path_buf() }),
         Box::new(faces::FaceAnalyzer { models_dir: models_dir.to_path_buf() }),
     ]
@@ -156,7 +158,7 @@ pub struct AnalyzerRun {
 }
 
 /// Analyzes every pending item, checking `should_continue` before each batch.
-/// Calls `analyzer.finish` every [`FINISH_EVERY`] items and at the end, then
+/// Calls `analyzer.finish` every [`FINISH_INTERVAL`] and at the end, then
 /// `on_finished`.
 pub fn run_analyzer(
     conn: &mut Connection,
@@ -169,10 +171,12 @@ pub fn run_analyzer(
     let total = pending_count(conn, analyzer)?;
     let mut run = AnalyzerRun::default();
     let mut unfinished = 0;
-    let mut finish = |conn: &mut Connection, unfinished: &mut u64| -> Result<(), String> {
+    let mut finished_at = Instant::now();
+    let mut finish = |conn: &mut Connection, unfinished: &mut u64, finished_at: &mut Instant| -> Result<(), String> {
         if *unfinished > 0 {
             analyzer.finish(conn)?;
             *unfinished = 0;
+            *finished_at = Instant::now();
             on_finished();
         }
         Ok(())
@@ -201,11 +205,11 @@ pub fn run_analyzer(
             tx.commit().map_err(|e| format!("Commit analysis: {e}"))?;
             on_progress(run.analyzed + run.failed, total.max(run.analyzed + run.failed));
         }
-        if unfinished >= FINISH_EVERY {
-            finish(conn, &mut unfinished)?;
+        if finished_at.elapsed() >= FINISH_INTERVAL {
+            finish(conn, &mut unfinished, &mut finished_at)?;
         }
     }
-    finish(conn, &mut unfinished)?;
+    finish(conn, &mut unfinished, &mut finished_at)?;
     Ok(run)
 }
 

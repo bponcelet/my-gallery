@@ -14,6 +14,7 @@ use crate::{
     assets::{self, Flag},
     config::{self, Settings},
     db,
+    duplicates::{self, DuplicateMerge, DuplicateSet},
     export::{self, ExportOptions},
     import::{self, ImportJobState, ImportState},
     import_jobs::{self, ImportJob, ImportWorker},
@@ -672,6 +673,23 @@ pub async fn download_model(app: tauri::AppHandle, model_id: String) -> Result<(
 // ---------------------------------------------------------------------------
 // People
 // ---------------------------------------------------------------------------
+
+#[tauri::command(async)]
+pub fn list_duplicates(library_path: String) -> Result<Vec<DuplicateSet>, String> {
+    let root = PathBuf::from(library_path);
+    duplicates::list_sets(&db::open(&root)?, &root)
+}
+
+/// Keeps one item of each set; the others go to Recently Deleted.
+#[tauri::command(async)]
+pub fn merge_duplicates(library_path: String, merges: Vec<DuplicateMerge>) -> Result<(), String> {
+    duplicates::merge(&mut db::open(&PathBuf::from(library_path))?, &merges)
+}
+
+#[tauri::command(async)]
+pub fn dismiss_duplicates(library_path: String, asset_ids: Vec<i64>) -> Result<(), String> {
+    duplicates::dismiss(&mut db::open(&PathBuf::from(library_path))?, &asset_ids)
+}
 
 #[tauri::command(async)]
 pub fn list_people(library_path: String) -> Result<Vec<PersonSummary>, String> {

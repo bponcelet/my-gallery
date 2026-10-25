@@ -7,6 +7,8 @@ import { notifyLibraryChanged } from "./library";
 import { refreshPeople } from "./people";
 
 export const analysisStatus = ref<AnalysisStatus | null>(null);
+/** Last analyzer whose results were updated (also during long runs). */
+export const finishedAnalysis = ref<{ kind: string; at: number } | null>(null);
 export const aiModels = ref<ModelInfo[]>([]);
 /** Download progress by model id. */
 export const modelProgress = ref<Record<string, ModelProgress>>({});
@@ -45,6 +47,7 @@ export async function watchAnalysis() {
   });
   // People are grouped regularly during a long face analysis.
   await listen<string>("analysis_finished", async (event) => {
+    finishedAnalysis.value = { kind: event.payload, at: Date.now() };
     if (event.payload === "faces") await refreshPeople();
   });
   await listen<ModelProgress>("model_progress", (event) => {

@@ -58,6 +58,7 @@ const navigation = computed(() => [
   {
     label: t("nav.sectionUtilities"),
     items: [
+      { label: t("nav.duplicates"), to: "/duplicates" },
       { label: t("nav.hidden"), to: "/hidden" },
       { label: t("nav.recentlyDeleted"), to: "/deleted" },
     ],

@@ -89,7 +89,8 @@ fn faces_on_real_photos() {
 }
 
 /// Replays a scan on a copy of a real library (it is modified): faces arrive
-/// newest photo first and are organized every 256 photos, like the analysis.
+/// newest photo first and are organized every 256 photos (about 8 minutes of
+/// analysis; the analysis organizes every 5).
 /// `FACE_DB=<copy of library.sqlite> cargo test --release faces::eval::incremental -- --ignored --nocapture`
 #[test]
 #[ignore]

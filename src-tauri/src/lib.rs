@@ -5,6 +5,7 @@ mod assets;
 mod commands;
 mod config;
 mod db;
+mod duplicates;
 mod events;
 mod export;
 mod faces;
@@ -111,6 +112,9 @@ pub fn run() {
             commands::cancel_model_download,
             commands::delete_model,
             commands::list_people,
+            commands::list_duplicates,
+            commands::merge_duplicates,
+            commands::dismiss_duplicates,
             commands::rename_person,
             commands::merge_people,
             commands::set_person_hidden,
