@@ -3,7 +3,7 @@ import { computed, onMounted, watch } from "vue";
 import { fileSrc, type EventSummary } from "../api";
 import { eventDates, eventPeople, eventTitle, events, refreshEvents, trips, tripTitle } from "../stores/events";
 import { api } from "../api";
-import { libraryVersion, requireLibraryPath } from "../stores/library";
+import { libraryPath, libraryVersion, requireLibraryPath } from "../stores/library";
 import { dismissSuggestion, openShare, refreshSharing, suggestions } from "../stores/sharing";
 import type { ShareSuggestion } from "../api";
 
@@ -35,7 +35,7 @@ async function refresh() {
 }
 
 onMounted(refresh);
-watch(libraryVersion, refresh);
+watch([libraryVersion, libraryPath], refresh);
 </script>
 
 <template>

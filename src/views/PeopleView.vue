@@ -1,9 +1,15 @@
+<script lang="ts">
+/** Scroll position of the list, restored when coming back from a person. */
+let savedScroll = 0;
+</script>
+
 <script setup lang="ts">
-import { computed, onMounted, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { fileSrc, type PersonSummary } from "../api";
 import { analysisStatus } from "../stores/analysis";
-import { libraryVersion } from "../stores/library";
-import { namePerson, people, refreshPeople, setPersonHidden } from "../stores/people";
+import { libraryPath, libraryVersion } from "../stores/library";
+import { mergeIntoOne, namePerson, people, refreshPeople, setPersonHidden } from "../stores/people";
 import type { Automation, PersonGroup } from "../api";
 import { deleteGroup, groups, newGroup, refreshSharing, renameGroup, setGroupAutomation, setGroupMembers } from "../stores/sharing";
 import { settings } from "../stores/settings";
@@ -39,12 +45,80 @@ function removeMember(group: PersonGroup, personId: number) {
   void setGroupMembers(group, group.members.map((member) => member.person_id).filter((id) => id !== personId));
 }
 
+const router = useRouter();
+const scroller = ref<HTMLElement | null>(null);
+
+// --- Merging: select people (Select, or Ctrl/Cmd-click), or drag a face
+// onto another one.
+const selecting = ref(false);
+const selected = ref(new Set<number>());
+const dragged = ref<number | null>(null);
+const dropTarget = ref<number | null>(null);
+
+function toggle(person: PersonSummary) {
+  const next = new Set(selected.value);
+  if (next.has(person.id)) next.delete(person.id);
+  else next.add(person.id);
+  selected.value = next;
+}
+
+function onFaceClick(event: MouseEvent, person: PersonSummary) {
+  if (selecting.value || event.ctrlKey || event.metaKey || event.shiftKey) {
+    selecting.value = true;
+    toggle(person);
+    return;
+  }
+  void router.push(`/people/${person.id}`);
+}
+
+function stopSelecting() {
+  selecting.value = false;
+  selected.value = new Set();
+}
+
+async function mergeSelected() {
+  const list = people.value.filter((person) => selected.value.has(person.id));
+  if (await mergeIntoOne(list)) stopSelecting();
+}
+
+function onDragStart(event: DragEvent, person: PersonSummary) {
+  dragged.value = person.id;
+  event.dataTransfer?.setData("text/plain", String(person.id));
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+}
+
+function onDragOver(event: DragEvent, person: PersonSummary) {
+  if (dragged.value === null || dragged.value === person.id) return;
+  event.preventDefault();
+  dropTarget.value = person.id;
+}
+
+async function onDrop(person: PersonSummary) {
+  const source = people.value.find((item) => item.id === dragged.value);
+  dragged.value = null;
+  dropTarget.value = null;
+  if (source && source.id !== person.id) await mergeIntoOne([person, source]);
+}
+
+function onDragEnd() {
+  dragged.value = null;
+  dropTarget.value = null;
+}
+
 async function refresh() {
   await Promise.all([refreshPeople(), refreshSharing()]);
 }
 
-onMounted(refresh);
-watch(libraryVersion, refresh);
+onMounted(async () => {
+  await refresh();
+  await nextTick();
+  if (scroller.value) scroller.value.scrollTop = savedScroll;
+});
+onBeforeUnmount(() => {
+  savedScroll = scroller.value?.scrollTop ?? 0;
+});
+// At startup this view can open before the library.
+watch([libraryVersion, libraryPath], refresh);
 </script>
 
 <template>
@@ -54,10 +128,22 @@ watch(libraryVersion, refresh);
         <div class="breadcrumb">{{ $t("people.title") }}</div>
       </div>
       <div class="topbar-center"></div>
-      <div class="topbar-right"></div>
+      <div class="topbar-right">
+        <template v-if="selecting">
+          <span class="people-selected">{{ $t("people.selected", selected.size) }}</span>
+          <button class="primary" :disabled="selected.size < 2" @click="mergeSelected">
+            {{ $t("people.mergeCount", { n: selected.size }) }}
+          </button>
+          <button class="ghost" @click="stopSelecting">{{ $t("common.cancel") }}</button>
+        </template>
+        <button v-else-if="named.length + unnamed.length > 1" class="ghost" @click="selecting = true">
+          {{ $t("people.select") }}
+        </button>
+      </div>
     </header>
 
-    <div class="people-scroll">
+    <div ref="scroller" class="people-scroll">
+      <p v-if="selecting" class="people-hint">{{ $t("people.selectHint") }}</p>
       <div v-if="!settings.people" class="people-message">
         <p>{{ $t("people.off") }}</p>
         <router-link to="/settings?tab=analysis" class="ghost-link">{{ $t("people.openSettings") }}</router-link>
@@ -69,11 +155,27 @@ watch(libraryVersion, refresh);
         <section v-for="section in sections" :key="section.key" class="people-section">
           <h3 v-if="section.title">{{ $t(section.title) }}</h3>
           <div class="people-grid">
-            <div v-for="person in section.people" :key="person.id" class="person-card">
-              <router-link :to="`/people/${person.id}`" class="person-link">
-                <img v-if="person.crop_path" class="person-face" :src="cropUrl(person)" alt="" />
+            <div
+              v-for="person in section.people"
+              :key="person.id"
+              class="person-card"
+              :class="{ selected: selected.has(person.id), 'drop-target': dropTarget === person.id }"
+              @dragover="onDragOver($event, person)"
+              @dragleave="dropTarget === person.id && (dropTarget = null)"
+              @drop.prevent="onDrop(person)"
+            >
+              <a
+                :href="`#/people/${person.id}`"
+                class="person-link"
+                draggable="true"
+                @click.prevent="onFaceClick($event, person)"
+                @dragstart="onDragStart($event, person)"
+                @dragend="onDragEnd"
+              >
+                <img v-if="person.crop_path" class="person-face" :src="cropUrl(person)" alt="" draggable="false" />
                 <div v-else class="person-face"></div>
-              </router-link>
+                <span v-if="selecting" class="person-check">{{ selected.has(person.id) ? "✓" : "" }}</span>
+              </a>
               <button v-if="person.name" class="person-name" :title="$t('people.renameTitle')" @click="namePerson(person)">
                 {{ person.name }}
               </button>
@@ -200,8 +302,54 @@ watch(libraryVersion, refresh);
   display: block;
 }
 
-.person-link:hover .person-face {
+.person-link {
+  position: relative;
+}
+
+.person-link:hover .person-face,
+.person-card.drop-target .person-face {
   box-shadow: 0 0 0 3px #6366f1;
+}
+
+.person-card.selected .person-face {
+  box-shadow: 0 0 0 4px #2563eb;
+}
+
+.person-card.drop-target .person-face {
+  transform: scale(1.06);
+}
+
+.person-check {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: rgba(17, 24, 39, 0.35);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.person-card.selected .person-check {
+  background: #2563eb;
+}
+
+.people-selected {
+  align-self: center;
+  font-size: 13px;
+  color: #4b5563;
+}
+
+.people-hint {
+  margin: 0 0 18px;
+  font-size: 13px;
+  color: #6b7280;
 }
 
 .groups-help {

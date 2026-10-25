@@ -6,7 +6,7 @@ import { useI18n } from "vue-i18n";
 import { api, fileSrc, type DuplicateItem, type DuplicateSet } from "../api";
 import { formatDate, formatFileSize } from "../format";
 import { analysisStatus, finishedAnalysis } from "../stores/analysis";
-import { libraryVersion, notifyLibraryChanged, requireLibraryPath } from "../stores/library";
+import { libraryPath, libraryVersion, notifyLibraryChanged, requireLibraryPath } from "../stores/library";
 import { browseQuery, browseReturnPath } from "../stores/selection";
 
 const PAGE = 40;
@@ -58,6 +58,8 @@ function describe(item: DuplicateItem) {
 }
 
 async function refresh() {
+  // At startup this view can open before the library.
+  if (!libraryPath.value) return;
   sets.value = await api.listDuplicates(requireLibraryPath());
   loaded.value = true;
 }
@@ -106,7 +108,7 @@ async function mergeAllCopies() {
 }
 
 onMounted(refresh);
-watch(libraryVersion, refresh);
+watch([libraryVersion, libraryPath], refresh);
 watch(finishedAnalysis, (finished) => {
   if (finished?.kind === "duplicates") void refresh();
 });

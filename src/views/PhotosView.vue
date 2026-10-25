@@ -363,6 +363,9 @@ onBeforeUnmount(() => {
         <button v-if="scopeKind === 'map'" class="ghost back-to-map" @click="router.push('/map')">
           ‹ {{ $t("map.title") }}
         </button>
+        <button v-else-if="scopeKind === 'person'" class="ghost back-to-map" @click="router.push('/people')">
+          ‹ {{ $t("people.title") }}
+        </button>
         <div class="breadcrumb">
           {{ title }}
           <span class="breadcrumb-count" v-if="!showCards">

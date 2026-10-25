@@ -66,7 +66,8 @@ const navigation = computed(() => [
 ]);
 
 function isActive(path: string) {
-  return route.path === path || (path === "/library" && route.path === "/empty");
+  // Pages inside a section (a person, an event) keep it highlighted.
+  return route.path === path || route.path.startsWith(`${path}/`) || (path === "/library" && route.path === "/empty");
 }
 
 async function newAlbum() {
