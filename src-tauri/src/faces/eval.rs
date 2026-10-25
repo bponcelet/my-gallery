@@ -87,3 +87,56 @@ fn faces_on_real_photos() {
         }
     }
 }
+
+/// Replays a scan on a copy of a real library (it is modified): faces arrive
+/// newest photo first and are organized every 256 photos, like the analysis.
+/// `FACE_DB=<copy of library.sqlite> cargo test --release faces::eval::incremental -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn incremental_real_library() {
+    let path = PathBuf::from(std::env::var("FACE_DB").expect("FACE_DB"));
+    let mut conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute_batch(
+        "UPDATE faces SET person_id = NULL; DELETE FROM people; DELETE FROM face_rejections;
+         DROP TABLE IF EXISTS faces_all; CREATE TABLE faces_all AS SELECT * FROM faces; DELETE FROM faces;",
+    )
+    .unwrap();
+    let photos: Vec<i64> = conn
+        .prepare("SELECT DISTINCT asset_id FROM faces_all ORDER BY asset_id DESC")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let mut slowest = std::time::Duration::ZERO;
+    let mut total = std::time::Duration::ZERO;
+    for chunk in photos.chunks(256) {
+        let ids = chunk.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        conn.execute_batch(&format!("INSERT INTO faces SELECT * FROM faces_all WHERE asset_id IN ({ids})")).unwrap();
+        let started = Instant::now();
+        super::organize(&mut conn).unwrap();
+        slowest = slowest.max(started.elapsed());
+        total += started.elapsed();
+    }
+    let sizes: Vec<i64> = conn
+        .prepare("SELECT COUNT(*) FROM faces WHERE person_id IS NOT NULL GROUP BY person_id ORDER BY 1 DESC")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let conflicts: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM faces WHERE person_id IS NOT NULL GROUP BY person_id, asset_id HAVING COUNT(*) > 1)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let grouped: i64 = sizes.iter().sum();
+    println!(
+        "{} people ({} with 10+), {grouped} faces grouped, {conflicts} conflicts, top {:?}; organize total {total:?}, slowest {slowest:?}",
+        sizes.len(),
+        sizes.iter().filter(|&&n| n >= 10).count(),
+        &sizes[..sizes.len().min(12)]
+    );
+}

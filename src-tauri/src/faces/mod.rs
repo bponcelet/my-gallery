@@ -28,7 +28,7 @@ use crate::{
     config::Settings,
     media,
     model_store::{self, ModelSpec},
-    semantic::encoders::{dot, from_blob, normalize, to_blob},
+    semantic::encoders::{dot, from_blob, to_blob},
     storage,
 };
 use models::{align, FaceDetector, FaceRecognizer, EMBEDDING_DIM};
@@ -41,11 +41,13 @@ const MIN_DETECTION_SCORE: f32 = 0.9;
 const MIN_FACE_PIXELS: f32 = 40.0;
 /// Two faces are linked when their embeddings are this similar…
 const CLUSTER_SIMILARITY: f32 = 0.5;
-/// …and two groups merge only if their average faces are this similar
-/// (prevents chains of look-alikes).
-const GROUP_SIMILARITY: f32 = 0.45;
-/// A new face joins a person whose average face is this similar.
-const ASSIGN_SIMILARITY: f32 = 0.5;
+/// …and two groups merge only if all their faces are this similar to each
+/// other on average (prevents chains of look-alikes; unrelated faces are
+/// about 0.18).
+const GROUP_SIMILARITY: f32 = 0.35;
+/// A new face joins a person whose faces are this similar to it on average
+/// (and one of them at least [`CLUSTER_SIMILARITY`]).
+const ASSIGN_SIMILARITY: f32 = 0.35;
 /// Groups need this many faces to become a (unnamed) person.
 const MIN_GROUP_FACES: usize = 3;
 const CROP_SIZE: u32 = 160;
@@ -244,18 +246,43 @@ pub struct OrganizeReport {
 
 struct FaceRow {
     id: i64,
+    asset_id: i64,
     embedding: Vec<f32>,
     person_id: Option<i64>,
     score: f32,
 }
 
-fn mean(vectors: &[&[f32]]) -> Vec<f32> {
-    let mut sum = vec![0f32; EMBEDDING_DIM];
-    for vector in vectors {
-        sum.iter_mut().zip(vector.iter()).for_each(|(s, v)| *s += v);
+/// Faces of a group: their summed embeddings and the photos they are in.
+/// The average similarity between the faces of two groups is the dot product
+/// of their sums divided by both sizes. (The similarity of their normalized
+/// average faces is not: a large mixed group averages to a generic face that
+/// looks like everyone, and keeps growing.)
+struct Group {
+    sum: Vec<f32>,
+    size: usize,
+    photos: HashSet<i64>,
+}
+
+impl Group {
+    fn new(embedding: &[f32], photo: i64) -> Self {
+        Group { sum: embedding.to_vec(), size: 1, photos: HashSet::from([photo]) }
     }
-    normalize(&mut sum);
-    sum
+
+    fn similarity(&self, other: &Group) -> f32 {
+        dot(&self.sum, &other.sum) / (self.size * other.size) as f32
+    }
+
+    /// Two faces in the same photo are different people.
+    fn shares_photo(&self, other: &Group) -> bool {
+        let (small, large) = if self.photos.len() < other.photos.len() { (self, other) } else { (other, self) };
+        small.photos.iter().any(|photo| large.photos.contains(photo))
+    }
+
+    fn absorb(&mut self, other: Group) {
+        self.sum.iter_mut().zip(&other.sum).for_each(|(s, v)| *s += v);
+        self.size += other.size;
+        self.photos.extend(other.photos);
+    }
 }
 
 fn find_root(parent: &mut [usize], mut node: usize) -> usize {
@@ -266,33 +293,40 @@ fn find_root(parent: &mut [usize], mut node: usize) -> usize {
     node
 }
 
-/// Groups faces: strongest links first, joining two groups only when their
-/// average faces are similar too.
-fn group_faces(embeddings: &[&[f32]]) -> Vec<Vec<usize>> {
+/// Groups faces (embedding, photo): strongest links first, joining two
+/// groups only when all their faces are similar on average and none of them
+/// share a photo.
+fn group_faces(faces: &[(&[f32], i64)]) -> Vec<Vec<usize>> {
     let mut links = Vec::new();
-    for i in 0..embeddings.len() {
-        for j in i + 1..embeddings.len() {
-            let similarity = dot(embeddings[i], embeddings[j]);
+    for i in 0..faces.len() {
+        for j in i + 1..faces.len() {
+            if faces[i].1 == faces[j].1 {
+                continue;
+            }
+            let similarity = dot(faces[i].0, faces[j].0);
             if similarity >= CLUSTER_SIMILARITY {
                 links.push((similarity, i, j));
             }
         }
     }
     links.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let mut parent: Vec<usize> = (0..embeddings.len()).collect();
-    let mut members: Vec<Vec<usize>> = (0..embeddings.len()).map(|i| vec![i]).collect();
+    let mut parent: Vec<usize> = (0..faces.len()).collect();
+    let mut members: Vec<Vec<usize>> = (0..faces.len()).map(|i| vec![i]).collect();
+    let mut groups: Vec<Option<Group>> = faces.iter().map(|&(embedding, photo)| Some(Group::new(embedding, photo))).collect();
     for (_, i, j) in links {
         let (a, b) = (find_root(&mut parent, i), find_root(&mut parent, j));
         if a == b {
             continue;
         }
-        let average = |group: &[usize]| mean(&group.iter().map(|&k| embeddings[k]).collect::<Vec<_>>());
-        if dot(&average(&members[a]), &average(&members[b])) < GROUP_SIMILARITY {
+        let (Some(group_a), Some(group_b)) = (&groups[a], &groups[b]) else { continue };
+        if group_a.similarity(group_b) < GROUP_SIMILARITY || group_a.shares_photo(group_b) {
             continue;
         }
         parent[a] = b;
         let moved = std::mem::take(&mut members[a]);
         members[b].extend(moved);
+        let moved = groups[a].take().expect("checked above");
+        groups[b].as_mut().expect("checked above").absorb(moved);
     }
     members.into_iter().filter(|group| !group.is_empty()).collect()
 }
@@ -303,15 +337,16 @@ pub fn organize(conn: &mut Connection) -> Result<OrganizeReport, String> {
     let tx = conn.transaction().map_err(|e| format!("Begin organize: {e}"))?;
     let faces: Vec<FaceRow> = {
         let mut stmt = tx
-            .prepare("SELECT f.id, f.embedding, f.person_id, f.score FROM faces f JOIN assets a ON a.id = f.asset_id WHERE a.deleted_at IS NULL")
+            .prepare("SELECT f.id, f.asset_id, f.embedding, f.person_id, f.score FROM faces f JOIN assets a ON a.id = f.asset_id WHERE a.deleted_at IS NULL")
             .map_err(|e| format!("Read faces: {e}"))?;
         let rows = stmt
             .query_map([], |row| {
                 Ok(FaceRow {
                     id: row.get(0)?,
-                    embedding: from_blob(&row.get::<_, Vec<u8>>(1)?),
-                    person_id: row.get(2)?,
-                    score: row.get(3)?,
+                    asset_id: row.get(1)?,
+                    embedding: from_blob(&row.get::<_, Vec<u8>>(2)?),
+                    person_id: row.get(3)?,
+                    score: row.get(4)?,
                 })
             })
             .map_err(|e| format!("Read faces: {e}"))?;
@@ -327,35 +362,51 @@ pub fn organize(conn: &mut Connection) -> Result<OrganizeReport, String> {
         rows.collect::<Result<_, _>>().map_err(|e| format!("Read rejections: {e}"))?
     };
 
-    // Average face of each person.
-    let mut by_person: HashMap<i64, Vec<&[f32]>> = HashMap::new();
-    for face in faces.iter().filter(|f| f.embedding.len() == EMBEDDING_DIM) {
+    // Faces of each person (as a group, and one by one).
+    let usable = || faces.iter().filter(|f| f.embedding.len() == EMBEDDING_DIM);
+    let mut people: HashMap<i64, (Group, Vec<&[f32]>)> = HashMap::new();
+    for face in usable() {
         if let Some(person) = face.person_id {
-            by_person.entry(person).or_default().push(&face.embedding);
+            let single = Group::new(&face.embedding, face.asset_id);
+            match people.get_mut(&person) {
+                Some((group, known)) => {
+                    group.absorb(single);
+                    known.push(&face.embedding);
+                }
+                None => {
+                    people.insert(person, (single, vec![&face.embedding]));
+                }
+            }
         }
     }
-    let centroids: Vec<(i64, Vec<f32>)> = by_person.iter().map(|(&id, vectors)| (id, mean(vectors))).collect();
 
     let mut report = OrganizeReport::default();
     let mut ungrouped: Vec<&FaceRow> = Vec::new();
-    for face in faces.iter().filter(|f| f.person_id.is_none() && f.embedding.len() == EMBEDDING_DIM) {
-        let best = centroids
+    for face in usable().filter(|f| f.person_id.is_none()) {
+        let single = Group::new(&face.embedding, face.asset_id);
+        let best = people
             .iter()
-            .filter(|(person, _)| !rejections.contains(&(face.id, *person)))
-            .map(|(person, centroid)| (*person, dot(&face.embedding, centroid)))
+            .filter(|(person, (group, _))| !rejections.contains(&(face.id, **person)) && !group.shares_photo(&single))
+            .map(|(person, (group, _))| (*person, group.similarity(&single)))
             .max_by(|a, b| a.1.total_cmp(&b.1));
-        match best {
-            Some((person, similarity)) if similarity >= ASSIGN_SIMILARITY => {
+        let close = best.filter(|&(person, similarity)| {
+            similarity >= ASSIGN_SIMILARITY
+                && people[&person].1.iter().any(|known| dot(known, &face.embedding) >= CLUSTER_SIMILARITY)
+        });
+        match close {
+            Some((person, _)) => {
                 tx.execute("UPDATE faces SET person_id = ?1 WHERE id = ?2", (person, face.id))
                     .map_err(|e| format!("Assign face: {e}"))?;
+                // Another face of this photo cannot be them too.
+                people.get_mut(&person).expect("found above").0.photos.insert(face.asset_id);
                 report.assigned += 1;
             }
-            _ => ungrouped.push(face),
+            None => ungrouped.push(face),
         }
     }
 
-    let embeddings: Vec<&[f32]> = ungrouped.iter().map(|f| f.embedding.as_slice()).collect();
-    for group in group_faces(&embeddings).into_iter().filter(|g| g.len() >= MIN_GROUP_FACES) {
+    let inputs: Vec<(&[f32], i64)> = ungrouped.iter().map(|f| (f.embedding.as_slice(), f.asset_id)).collect();
+    for group in group_faces(&inputs).into_iter().filter(|g| g.len() >= MIN_GROUP_FACES) {
         let key_face = group.iter().map(|&i| ungrouped[i]).max_by(|a, b| a.score.total_cmp(&b.score)).map(|f| f.id);
         tx.execute(
             "INSERT INTO people (name, key_face_id, created_at) VALUES (NULL, ?1, ?2)",
@@ -369,9 +420,71 @@ pub fn organize(conn: &mut Connection) -> Result<OrganizeReport, String> {
         }
         report.new_people += 1;
     }
+    merge_unnamed_people(&tx, &rejections)?;
     tidy_people(&tx)?;
     tx.commit().map_err(|e| format!("Commit organize: {e}"))?;
     Ok(report)
+}
+
+/// Merges unnamed people that turn out to be the same person: groups made
+/// from the first photos analyzed may only be linked by later ones. Named or
+/// hidden people, and people a face was removed from, are left as they are.
+fn merge_unnamed_people(conn: &Connection, rejections: &HashSet<(i64, i64)>) -> Result<(), String> {
+    let mut groups: HashMap<i64, Group> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT f.person_id, f.asset_id, f.embedding FROM faces f JOIN people p ON p.id = f.person_id
+                 WHERE p.name IS NULL AND p.hidden = 0",
+            )
+            .map_err(|e| format!("Read people: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, from_blob(&row.get::<_, Vec<u8>>(2)?))))
+            .map_err(|e| format!("Read people: {e}"))?;
+        for row in rows {
+            let (person, photo, embedding) = row.map_err(|e| format!("Read people: {e}"))?;
+            if embedding.len() != EMBEDDING_DIM {
+                continue;
+            }
+            let single = Group::new(&embedding, photo);
+            match groups.get_mut(&person) {
+                Some(group) => group.absorb(single),
+                None => {
+                    groups.insert(person, single);
+                }
+            }
+        }
+    }
+    let corrected: HashSet<i64> = rejections.iter().map(|&(_, person)| person).collect();
+    let ids: Vec<i64> = groups.keys().copied().filter(|id| !corrected.contains(id)).collect();
+    let mut pairs = Vec::new();
+    for (k, a) in ids.iter().enumerate() {
+        for b in &ids[k + 1..] {
+            let similarity = groups[a].similarity(&groups[b]);
+            if similarity >= GROUP_SIMILARITY {
+                pairs.push((similarity, *a, *b));
+            }
+        }
+    }
+    pairs.sort_by(|x, y| y.0.total_cmp(&x.0));
+    let mut merged_into: HashMap<i64, i64> = HashMap::new();
+    for (_, a, b) in pairs {
+        if merged_into.contains_key(&a) || merged_into.contains_key(&b) {
+            continue;
+        }
+        // Compare again: either may have grown since the pair was listed.
+        let (group_a, group_b) = (&groups[&a], &groups[&b]);
+        if group_a.similarity(group_b) < GROUP_SIMILARITY || group_a.shares_photo(group_b) {
+            continue;
+        }
+        let (keep, drop) = if group_a.size >= group_b.size { (a, b) } else { (b, a) };
+        conn.execute("UPDATE faces SET person_id = ?1 WHERE person_id = ?2", (keep, drop))
+            .map_err(|e| format!("Merge people: {e}"))?;
+        let moved = groups.remove(&drop).expect("listed above");
+        groups.get_mut(&keep).expect("listed above").absorb(moved);
+        merged_into.insert(drop, keep);
+    }
+    Ok(())
 }
 
 /// Removes unnamed people without faces and refreshes key faces.

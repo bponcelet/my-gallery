@@ -34,6 +34,9 @@ const BATTERY_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 const STARTUP_DELAY: Duration = Duration::from_secs(5);
 /// Items per batch: pausing takes effect between batches.
 const BATCH_SIZE: i64 = 16;
+/// `finish` also runs after this many items, so results (e.g. people) show
+/// up while a large library is still being analyzed.
+const FINISH_EVERY: u64 = 256;
 
 /// A library item to analyze.
 #[derive(Debug, Clone)]
@@ -81,7 +84,8 @@ pub trait Analyzer: Send + Sync {
     /// Analyzes one item and stores the results. An error is recorded on the
     /// item, which is not retried until the version changes.
     fn analyze(&self, conn: &Connection, root: &Path, item: &AnalysisItem) -> Result<(), String>;
-    /// Runs after items were analyzed (e.g. grouping faces into people).
+    /// Runs after items were analyzed (e.g. grouping faces into people), and
+    /// regularly during long runs.
     fn finish(&self, _conn: &mut Connection) -> Result<(), String> {
         Ok(())
     }
@@ -152,15 +156,27 @@ pub struct AnalyzerRun {
 }
 
 /// Analyzes every pending item, checking `should_continue` before each batch.
+/// Calls `analyzer.finish` every [`FINISH_EVERY`] items and at the end, then
+/// `on_finished`.
 pub fn run_analyzer(
     conn: &mut Connection,
     root: &Path,
     analyzer: &dyn Analyzer,
     should_continue: &dyn Fn() -> bool,
     mut on_progress: impl FnMut(u64, u64),
+    mut on_finished: impl FnMut(),
 ) -> Result<AnalyzerRun, String> {
     let total = pending_count(conn, analyzer)?;
     let mut run = AnalyzerRun::default();
+    let mut unfinished = 0;
+    let mut finish = |conn: &mut Connection, unfinished: &mut u64| -> Result<(), String> {
+        if *unfinished > 0 {
+            analyzer.finish(conn)?;
+            *unfinished = 0;
+            on_finished();
+        }
+        Ok(())
+    };
     loop {
         if !should_continue() {
             run.stopped = true;
@@ -179,12 +195,17 @@ pub fn run_analyzer(
                 run.failed += 1;
             } else {
                 run.analyzed += 1;
+                unfinished += 1;
             }
             record(&tx, item.asset_id, analyzer, error.as_deref())?;
             tx.commit().map_err(|e| format!("Commit analysis: {e}"))?;
             on_progress(run.analyzed + run.failed, total.max(run.analyzed + run.failed));
         }
+        if unfinished >= FINISH_EVERY {
+            finish(conn, &mut unfinished)?;
+        }
     }
+    finish(conn, &mut unfinished)?;
     Ok(run)
 }
 
@@ -287,13 +308,17 @@ fn run_once(app: &tauri::AppHandle, engine: &AnalysisEngine) -> Result<AnalysisS
     let mut stopped = false;
     for analyzer in &analyzers {
         let kind = analyzer.kind();
-        let run = run_analyzer(&mut conn, &root, analyzer.as_ref(), &still_allowed, |done, total| {
-            progress(kind, done, total)
-        })?;
+        let run = run_analyzer(
+            &mut conn,
+            &root,
+            analyzer.as_ref(),
+            &still_allowed,
+            |done, total| progress(kind, done, total),
+            || {
+                let _ = app.emit("analysis_finished", kind);
+            },
+        )?;
         changed += run.analyzed;
-        if run.analyzed > 0 {
-            analyzer.finish(&mut conn)?;
-        }
         if run.stopped {
             stopped = true;
             break;

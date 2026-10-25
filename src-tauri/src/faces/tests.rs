@@ -3,6 +3,7 @@ use crate::{
     assets::{self, tests::seed, Disposal},
     db,
     models::{AssetQuery, AssetScope},
+    semantic::encoders::normalize,
 };
 use tempfile::{tempdir, TempDir};
 
@@ -210,14 +211,43 @@ fn purging_a_photo_removes_its_faces() -> Result<(), String> {
 
 #[test]
 fn look_alike_chains_do_not_merge_groups() {
-    // a ~ b ~ c in a chain where a and c are clearly different.
+    // Faces turning from `a` to its opposite in small steps: each looks like
+    // the next one, but the first and the last are clearly different.
     let a = random(1);
-    let c = random(2);
-    let mut b: Vec<f32> = a.iter().zip(&c).map(|(x, y)| x + y).collect();
+    let mut b = random(2);
+    let along = dot(&a, &b);
+    b.iter_mut().zip(&a).for_each(|(x, y)| *x -= along * y);
     normalize(&mut b);
-    let embeddings = vec![a.as_slice(), b.as_slice(), c.as_slice()];
-    assert!(dot(&a, &b) >= CLUSTER_SIMILARITY && dot(&b, &c) >= CLUSTER_SIMILARITY);
-    assert!(dot(&a, &c) < 0.2);
-    let groups = group_faces(&embeddings);
-    assert!(groups.iter().all(|g| g.len() < 3), "{groups:?}");
+    let chain: Vec<Vec<f32>> = (0..=8)
+        .map(|step| {
+            let angle = std::f32::consts::PI * step as f32 / 8.0;
+            a.iter().zip(&b).map(|(x, y)| angle.cos() * x + angle.sin() * y).collect()
+        })
+        .collect();
+    assert!(chain.windows(2).all(|pair| dot(&pair[0], &pair[1]) >= CLUSTER_SIMILARITY));
+    let faces: Vec<(&[f32], i64)> = chain.iter().zip(0..).map(|(face, photo)| (face.as_slice(), photo)).collect();
+    let groups = group_faces(&faces);
+    assert!(groups.iter().all(|g| !(g.contains(&0) && g.contains(&8))), "{groups:?}");
+}
+
+#[test]
+fn faces_of_one_photo_are_different_people() -> Result<(), String> {
+    // Two faces of the same photo that look alike (e.g. a reflection or twins).
+    let emma = random(1);
+    let faces: Vec<Vec<f32>> = (0..6).map(|i| face_of(&emma, 100 + i)).collect();
+    let input: Vec<(&[f32], i64)> = faces.iter().zip([1, 1, 2, 3, 4, 5]).map(|(face, photo)| (face.as_slice(), photo)).collect();
+    let groups = group_faces(&input);
+    assert!(groups.iter().all(|g| !(g.contains(&0) && g.contains(&1))), "{groups:?}");
+
+    // Nor are they assigned to the same person later.
+    let mut fx = fixture();
+    let photos: Vec<i64> = (0..4).map(|i| photo(&mut fx, 10 + i, vec![face_of(&emma, 200 + i)])).collect();
+    organize(&mut fx.conn)?;
+    let person = person_of_photo(&fx.conn, photos[0]);
+    let pair = photo(&mut fx, 20, vec![face_of(&emma, 300), face_of(&emma, 301)]);
+    organize(&mut fx.conn)?;
+    let mut stmt = fx.conn.prepare("SELECT person_id FROM faces WHERE asset_id = ?1").unwrap();
+    let assigned: Vec<Option<i64>> = stmt.query_map([pair], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(assigned.iter().filter(|&&p| p == person).count(), 1, "{assigned:?}");
+    Ok(())
 }

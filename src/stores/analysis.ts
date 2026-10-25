@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, type AnalysisStatus, type ModelInfo, type ModelProgress } from "../api";
 import { i18n, t } from "../i18n";
 import { notifyLibraryChanged } from "./library";
+import { refreshPeople } from "./people";
 
 export const analysisStatus = ref<AnalysisStatus | null>(null);
 export const aiModels = ref<ModelInfo[]>([]);
@@ -41,6 +42,10 @@ export async function watchAnalysis() {
     if (event.payload.state !== "running" && event.payload.changed > 0) {
       await notifyLibraryChanged();
     }
+  });
+  // People are grouped regularly during a long face analysis.
+  await listen<string>("analysis_finished", async (event) => {
+    if (event.payload === "faces") await refreshPeople();
   });
   await listen<ModelProgress>("model_progress", (event) => {
     modelProgress.value = { ...modelProgress.value, [event.payload.id]: event.payload };
