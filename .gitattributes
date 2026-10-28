@@ -1,0 +1,2 @@
+# Generated place data: keep diffs readable.
+src-tauri/resources/places/*.tsv -diff

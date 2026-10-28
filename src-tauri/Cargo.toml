@@ -1,0 +1,57 @@
+[package]
+name = "mygalleryapp"
+version = "0.1.0"
+description = "A Tauri App"
+authors = ["you"]
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "mygalleryapp_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+chrono = { version = "0.4", features = ["clock"] }
+rusqlite = { version = "0.31", features = ["bundled"] }
+sha2 = "0.10"
+walkdir = "2"
+image = "0.25"
+mozjpeg = "0.10"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+trash = "5"
+ureq = { version = "3.4.2", default-features = false, features = ["rustls"] }
+# ONNX Runtime (CPU, statically linked prebuilt binaries) for the on-device models.
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-27"] }
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+half = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+  "ApplicationModel_DataTransfer",
+  "Foundation_Collections",
+  "Storage",
+  "Storage_Streams",
+  "Win32_UI_Shell",
+  "Win32_Foundation",
+  "Win32_Graphics_Imaging",
+  "Win32_System_Com",
+  "Win32_System_Power",
+] }
+
+# Stock IIterable for WinRT lists (the version used by `windows`).
+windows-collections = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
