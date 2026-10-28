@@ -85,6 +85,17 @@ impl QuerySql {
                     ),
                 )
             }
+            AssetScope::Member { member_id } => {
+                params.push((":member_id", Value::Integer(member_id)));
+                // Items not shared yet belong to this computer's member.
+                timeline(
+                    "assets a",
+                    format!(
+                        "{VISIBLE} AND COALESCE(a.owner, (SELECT value FROM meta WHERE key = 'family_member'))
+                           = (SELECT member FROM family_members WHERE id = :member_id)"
+                    ),
+                )
+            }
             AssetScope::Deleted => ("assets a", "a.deleted_at IS NOT NULL".into(), "a.deleted_at", true),
         };
         match query.filter {
@@ -459,7 +470,8 @@ pub fn get(conn: &Connection, root: &Path, asset_id: i64) -> Result<Option<Asset
                     a.captured_at, a.camera_make, a.camera_model, a.lens_model, a.f_number,
                     a.exposure_time, a.iso, a.focal_length, a.deleted_at, a.favorite, a.hidden,
                     a.rotation, a.title, a.caption, a.offloaded, a.offload_requested,
-                    a.latitude, a.longitude, pl.name, pl.country_code
+                    a.latitude, a.longitude, pl.name, pl.country_code,
+                    (SELECT m.name FROM family_members m WHERE m.member = a.owner)
              FROM assets a
              LEFT JOIN places pl ON pl.id = a.place_id
              LEFT JOIN asset_variants v ON v.asset_id = a.id AND v.variant_type = 'medium_thumb'
@@ -508,6 +520,8 @@ pub fn get(conn: &Connection, root: &Path, asset_id: i64) -> Result<Option<Asset
                     longitude: row.get(30)?,
                     place_name: row.get(31)?,
                     country_code: row.get(32)?,
+                    added_by: row.get(33)?,
+                    display_ready: true,
                     keywords: Vec::new(),
                     copies: Vec::new(),
                 })
@@ -520,6 +534,7 @@ pub fn get(conn: &Connection, root: &Path, asset_id: i64) -> Result<Option<Asset
     };
     summary.keywords = asset_keywords(conn, asset_id)?;
     summary.copies = asset_copies(conn, asset_id)?;
+    summary.display_ready = Path::new(&summary.display_path).is_file();
     Ok(Some(summary))
 }
 
@@ -624,6 +639,20 @@ fn keyword_id(conn: &Connection, name: &str) -> Result<i64, String> {
         .map_err(|e| format!("Insert keyword: {e}"))?;
     conn.query_row("SELECT id FROM keywords WHERE name = ?1", [name], |row| row.get(0))
         .map_err(|e| format!("Read keyword id: {e}"))
+}
+
+/// Replaces the keywords of an asset inside the caller's transaction.
+pub(crate) fn set_keywords(conn: &Connection, asset_id: i64, keywords: &[String]) -> Result<(), String> {
+    conn.execute("DELETE FROM asset_keywords WHERE asset_id = ?1", [asset_id])
+        .map_err(|e| format!("Clear keywords: {e}"))?;
+    for name in keywords.iter().filter_map(|name| normalized(Some(name.clone()))) {
+        conn.execute(
+            "INSERT OR IGNORE INTO asset_keywords (asset_id, keyword_id) VALUES (?1, ?2)",
+            (asset_id, keyword_id(conn, &name)?),
+        )
+        .map_err(|e| format!("Add keyword: {e}"))?;
+    }
+    fts::reindex(conn, asset_id)
 }
 
 /// Replaces the keywords of one asset (`replace = true`) or adds keywords to
@@ -735,6 +764,13 @@ pub struct NewAsset {
 /// Inserts an asset and its variants in one transaction. Returns the new id.
 pub fn insert(conn: &mut Connection, asset: &NewAsset) -> Result<i64, String> {
     let tx = conn.transaction().map_err(|e| format!("Begin insert: {e}"))?;
+    let asset_id = insert_in(&tx, asset)?;
+    tx.commit().map_err(|e| format!("Commit insert: {e}"))?;
+    Ok(asset_id)
+}
+
+/// Inserts an asset and its variants inside the caller's transaction.
+pub fn insert_in(tx: &Connection, asset: &NewAsset) -> Result<i64, String> {
     tx.execute(
         "INSERT INTO assets (sha256, media_type, format, original_key, file_name, width, height, duration,
            file_size, captured_at, camera_make, camera_model, lens_model, f_number, exposure_time, iso,
@@ -777,17 +813,16 @@ pub fn insert(conn: &mut Connection, asset: &NewAsset) -> Result<i64, String> {
         variants.push(("preview", preview));
     }
     for (variant_type, key) in variants {
-        set_variant(&tx, asset_id, variant_type, key)?;
+        set_variant(tx, asset_id, variant_type, key)?;
     }
     // Naming the place also indexes the asset for search.
     let named = match asset.location {
-        Some((latitude, longitude)) => crate::places::assign_place(&tx, asset_id, latitude, longitude)?.is_some(),
+        Some((latitude, longitude)) => crate::places::assign_place(tx, asset_id, latitude, longitude)?.is_some(),
         None => false,
     };
     if !named {
-        fts::reindex(&tx, asset_id)?;
+        fts::reindex(tx, asset_id)?;
     }
-    tx.commit().map_err(|e| format!("Commit insert: {e}"))?;
     Ok(asset_id)
 }
 
@@ -864,9 +899,8 @@ pub fn purge_deleted(
     } else {
         (Local::now() - Duration::days(retention_days)).to_rfc3339()
     };
-    let tx = conn.transaction().map_err(|e| format!("Begin purge: {e}"))?;
     let ids: Vec<i64> = {
-        let mut stmt = tx
+        let mut stmt = conn
             .prepare("SELECT id FROM assets WHERE deleted_at IS NOT NULL AND deleted_at <= ?1")
             .map_err(|e| format!("Prepare purge list: {e}"))?;
         let rows = stmt
@@ -875,8 +909,16 @@ pub fn purge_deleted(
         rows.collect::<Result<_, _>>()
             .map_err(|e| format!("Read purge id: {e}"))?
     };
+    purge(conn, root, &ids, disposal)?;
+    Ok(ids.len() as u64)
+}
+
+/// Permanently removes assets (deleted or not) and their files in the
+/// library, as [`purge_deleted`] does.
+pub fn purge(conn: &mut Connection, root: &Path, ids: &[i64], disposal: Disposal) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| format!("Begin purge: {e}"))?;
     let mut files: Vec<(String, bool)> = Vec::new();
-    for asset_id in &ids {
+    for asset_id in ids {
         {
             let mut stmt = tx
                 .prepare_cached("SELECT rel_path, variant_type = 'original' FROM asset_variants WHERE asset_id = ?1")
@@ -921,7 +963,7 @@ pub fn purge_deleted(
         }
         dispose(&path, if is_original { disposal } else { Disposal::Delete });
     }
-    Ok(ids.len() as u64)
+    Ok(())
 }
 
 #[cfg(test)]

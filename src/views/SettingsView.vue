@@ -5,6 +5,7 @@ import { useI18n } from "vue-i18n";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, type ModelInfo, type TargetStatus } from "../api";
+import { family, refreshFamily } from "../stores/family";
 import { promptText, rebuildThumbnails } from "../composables/useActions";
 import { formatDate, formatFileSize } from "../format";
 import { LOCALES } from "../i18n";
@@ -21,11 +22,11 @@ import {
   modelProgress,
   refreshModels,
 } from "../stores/analysis";
-import { libraryPath, mergeLibrary, moveLibrary, requireLibraryPath } from "../stores/library";
+import { libraryPath, mergeLibrary, moveLibrary, notifyLibraryChanged, requireLibraryPath } from "../stores/library";
 import { MAX_TILE_SIZE, MIN_TILE_SIZE, settings, updateSettings } from "../stores/settings";
 
-type Tab = "general" | "storage" | "import" | "viewer" | "analysis" | "advanced";
-const tabs: Tab[] = ["general", "storage", "import", "viewer", "analysis", "advanced"];
+type Tab = "general" | "storage" | "family" | "import" | "viewer" | "analysis" | "advanced";
+const tabs: Tab[] = ["general", "storage", "family", "import", "viewer", "analysis", "advanced"];
 const { t } = useI18n();
 const route = useRoute();
 const tab = ref<Tab>(tabs.includes(route.query.tab as Tab) ? (route.query.tab as Tab) : "general");
@@ -233,8 +234,77 @@ const backupLine = computed(() => {
   });
 });
 
+// --- Space on this computer --------------------------------------------------
+
+const SPACE_OPTIONS = [0, 10, 25, 50, 100, 250, 500, 1000, 2000];
+const spaceOptions = computed(() =>
+  SPACE_OPTIONS.includes(settings.value.local_originals_gb)
+    ? SPACE_OPTIONS
+    : [...SPACE_OPTIONS, settings.value.local_originals_gb].sort((a, b) => a - b)
+);
+
+function spaceLabel(gb: number) {
+  if (gb === 0) return t("settings.space.unlimited");
+  return gb >= 1000 ? t("settings.space.tb", { n: gb / 1000 }) : t("settings.space.gb", { n: gb });
+}
+
+async function setSpace(gb: number) {
+  await updateSettings({ local_originals_gb: gb });
+  await api.syncNow();
+}
+
+// --- Family library -----------------------------------------------------------
+
+const memberName = ref("");
+const familyName = ref("");
+
+const familyLine = computed(() => {
+  const status = family.value;
+  if (!status?.joined) return "";
+  return [
+    status.waiting > 0 ? t("settings.family.waiting", status.waiting) : t("settings.family.allShared"),
+    status.last_exchange_at ? t("settings.family.lastExchange", { date: formatDate(status.last_exchange_at) }) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+});
+
+async function joinFamily() {
+  const folder = await open({ directory: true, multiple: false, title: t("settings.family.pickFolder") });
+  if (!folder || Array.isArray(folder)) return;
+  const existing = await api.familyInFolder(folder);
+  const name = existing ?? (familyName.value.trim() || t("settings.family.defaultName"));
+  const confirmed = await ask(
+    existing ? t("settings.family.joinConfirm", { name }) : t("settings.family.createConfirm", { name }),
+    { title: t("settings.family.title"), kind: "info", okLabel: t("settings.family.join"), cancelLabel: t("common.cancel") }
+  );
+  if (!confirmed) return;
+  await withStatus(t("settings.family.joining"), async () => {
+    family.value = await api.joinFamily(requireLibraryPath(), folder, memberName.value, name);
+    await refreshStorage();
+    return t("settings.family.joined", { name: family.value.name ?? name });
+  });
+}
+
+async function leaveFamily() {
+  const name = family.value?.name ?? "";
+  const confirmed = await ask(t("settings.family.leaveConfirm", { name }), {
+    title: t("settings.family.leaveTitle"),
+    kind: "warning",
+    okLabel: t("settings.family.leaveTitle"),
+    cancelLabel: t("common.cancel"),
+  });
+  if (!confirmed) return;
+  await withStatus(t("settings.family.leaving"), async () => {
+    const removed = await api.leaveFamily(requireLibraryPath());
+    await Promise.all([refreshFamily(), refreshStorage(), notifyLibraryChanged()]);
+    return t("settings.family.left", removed);
+  });
+}
+
 onMounted(() => {
   void refreshStorage();
+  void refreshFamily();
   void refreshModels();
 });
 
@@ -357,8 +427,24 @@ function revealLibrary() {
             {{ target.enabled ? $t("common.pause") : $t("common.resume") }}
           </button>
           <button class="ghost" @click="renameTarget(target)">{{ $t("common.rename") }}</button>
-          <button class="ghost" @click="removeTarget(target)">{{ $t("common.remove") }}</button>
+          <!-- The family folder is left from the Family tab. -->
+          <button v-if="target.kind !== 'family'" class="ghost" @click="removeTarget(target)">{{ $t("common.remove") }}</button>
         </div>
+      </section>
+
+      <section class="settings-card">
+        <h3>{{ $t("settings.space.title") }}</h3>
+        <label class="settings-field">
+          <span>{{ $t("settings.space.label") }}</span>
+          <select
+            class="detail-select"
+            :value="settings.local_originals_gb"
+            @change="setSpace(Number(($event.target as HTMLSelectElement).value))"
+          >
+            <option v-for="gb in spaceOptions" :key="gb" :value="gb">{{ spaceLabel(gb) }}</option>
+          </select>
+        </label>
+        <p class="settings-subtitle">{{ $t("settings.space.help") }}</p>
       </section>
 
       <section class="settings-card">
@@ -372,6 +458,55 @@ function revealLibrary() {
         </button>
         <p class="settings-subtitle">{{ $t("settings.storage.nasHelp") }}</p>
         <p class="settings-subtitle">{{ $t("settings.storage.drivesHelp") }}</p>
+      </section>
+    </div>
+
+    <div v-else-if="tab === 'family'" class="settings-grid">
+      <template v-if="family?.joined">
+        <section class="settings-card wide">
+          <h3>
+            {{ family.name }}
+            <span class="storage-badge" :class="family.online ? 'online' : 'offline'">
+              {{ family.online ? $t("settings.storage.online") : $t("settings.storage.offline") }}
+            </span>
+          </h3>
+          <div class="settings-path">{{ family.folder }}</div>
+          <p class="settings-subtitle">{{ familyLine }}</p>
+          <p v-if="!family.online && family.offline_reason" class="storage-error">{{ family.offline_reason }}</p>
+          <div class="detail-actions">
+            <button class="primary" @click="syncNow">{{ $t("settings.family.exchangeNow") }}</button>
+            <button class="ghost" :disabled="busy" @click="leaveFamily">{{ $t("settings.family.leave") }}</button>
+          </div>
+        </section>
+        <section class="settings-card">
+          <h3>{{ $t("settings.family.members") }}</h3>
+          <div v-for="member in family.members" :key="member.id" class="family-member">
+            <strong>{{ member.is_me ? $t("nav.familyMe", { name: member.name }) : member.name }}</strong>
+            <span>{{ $t("settings.family.items", member.items) }}</span>
+          </div>
+        </section>
+      </template>
+      <section v-else class="settings-card wide">
+        <h3>{{ $t("settings.family.title") }}</h3>
+        <p class="settings-subtitle">{{ $t("settings.family.text") }}</p>
+        <label class="settings-field">
+          <span>{{ $t("settings.family.yourName") }}</span>
+          <input v-model="memberName" class="detail-select" />
+        </label>
+        <label class="settings-field">
+          <span>{{ $t("settings.family.familyName") }}</span>
+          <input v-model="familyName" class="detail-select" :placeholder="$t('settings.family.defaultName')" />
+        </label>
+        <button class="primary" :disabled="busy || !memberName.trim()" @click="joinFamily">
+          {{ $t("settings.family.chooseFolder") }}
+        </button>
+        <p class="settings-subtitle">{{ $t("settings.family.folderHelp") }}</p>
+      </section>
+      <section class="settings-card">
+        <h3>{{ $t("settings.family.whatTitle") }}</h3>
+        <p class="settings-subtitle">{{ $t("settings.family.shared") }}</p>
+        <p class="settings-subtitle">{{ $t("settings.family.personal") }}</p>
+        <p class="settings-subtitle">{{ $t("settings.family.hiddenNote") }}</p>
       </section>
     </div>
 
@@ -589,6 +724,20 @@ function revealLibrary() {
 .storage-badge.paused {
   background: #f1f5f9;
   color: #475569;
+}
+
+.family-member {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  font-size: 13px;
+  color: #4b5563;
+}
+
+.family-member strong {
+  color: #111827;
+  font-weight: 600;
 }
 
 .storage-error,

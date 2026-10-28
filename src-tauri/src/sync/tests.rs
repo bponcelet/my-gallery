@@ -57,7 +57,7 @@ fn original_path(fx: &Fixture, id: i64) -> PathBuf {
 }
 
 fn run(fx: &Fixture) -> SyncReport {
-    reconcile(&fx.conn, &fx.root, |_| {}).unwrap()
+    reconcile(&fx.conn, &fx.root, &SyncOptions::default(), |_| {}).unwrap()
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn readding_a_target_adopts_and_verifies_existing_copies() -> Result<(), String>
     fs::write(&remote_b, bytes).map_err(|e| e.to_string())?;
 
     targets::add(&other, &other_root, "NAS", &fx.nas)?;
-    let report = reconcile(&other, &other_root, |_| {})?;
+    let report = reconcile(&other, &other_root, &SyncOptions::default(), |_| {})?;
     assert_eq!(report.verified, 1, "a's existing copy is adopted");
     assert_eq!(report.copied, 1, "b's corrupted copy is replaced");
     assert_eq!(media::compute_sha256(&remote_b)?, b_sha);
@@ -196,5 +196,58 @@ fn purge_moves_nothing_on_targets() -> Result<(), String> {
     // The backup keeps the copy; the library forgets it.
     assert!(storage::resolve(&fx.nas, &targets::object_key(&sha, &key)?).is_file());
     assert_eq!(targets::statuses(&fx.conn)?[0].verified, 1);
+    Ok(())
+}
+
+#[test]
+fn space_limit_offloads_the_oldest_originals_first() -> Result<(), String> {
+    let fx = fixture();
+    let [a, b] = [fx.photos[0], fx.photos[1]];
+    fx.conn
+        .execute("UPDATE assets SET captured_at = CASE id WHEN ?1 THEN '2024-05-01T10:00:00+02:00' ELSE '2010-05-01T10:00:00+02:00' END", [a])
+        .map_err(|e| e.to_string())?;
+    let size_a = fs::metadata(original_path(&fx, a)).map_err(|e| e.to_string())?.len();
+    let options = SyncOptions { local_limit_bytes: Some(size_a) };
+    // Nothing is offloaded without a copy elsewhere.
+    assert_eq!(reconcile(&fx.conn, &fx.root, &options, |_| {})?.offloaded, 0);
+
+    targets::add(&fx.conn, &fx.root, "NAS", &fx.nas)?;
+    let report = reconcile(&fx.conn, &fx.root, &options, |_| {})?;
+    assert_eq!(report.offloaded, 1);
+    assert!(!original_path(&fx, b).exists(), "the older photo leaves this computer");
+    assert!(original_path(&fx, a).exists());
+    assert_eq!(reconcile(&fx.conn, &fx.root, &options, |_| {})?.offloaded, 0);
+    Ok(())
+}
+
+#[test]
+fn offloaded_originals_are_backed_up_from_another_location() -> Result<(), String> {
+    let mut fx = fixture();
+    targets::add(&fx.conn, &fx.root, "NAS", &fx.nas)?;
+    run(&fx);
+    set_offload(&mut fx.conn, &fx.photos, true)?;
+    assert_eq!(run(&fx).offloaded, 2);
+
+    let drive = fx.nas.with_file_name("drive");
+    fs::create_dir_all(&drive).map_err(|e| e.to_string())?;
+    targets::add(&fx.conn, &fx.root, "Drive", &drive)?;
+    assert_eq!(run(&fx).copied, 2, "copied from the NAS");
+    assert!(targets::statuses(&fx.conn)?.iter().all(|t| t.verified == 2));
+    Ok(())
+}
+
+#[test]
+fn cache_keeps_the_most_recently_used_originals() -> Result<(), String> {
+    let mut fx = fixture();
+    targets::add(&fx.conn, &fx.root, "NAS", &fx.nas)?;
+    run(&fx);
+    set_offload(&mut fx.conn, &fx.photos, true)?;
+    run(&fx);
+    let first = local_original(&fx.conn, &fx.root, fx.photos[0])?;
+    std::thread::sleep(Duration::from_millis(20));
+    let second = local_original(&fx.conn, &fx.root, fx.photos[1])?;
+    let limit = fs::metadata(&second).map_err(|e| e.to_string())?.len();
+    assert_eq!(trim_cache(&fx.root, limit)?, 1);
+    assert!(!first.exists() && second.exists());
     Ok(())
 }

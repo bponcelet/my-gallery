@@ -574,6 +574,12 @@ pub fn find_by_name(conn: &Connection, name: &str, except: Option<i64>) -> Resul
 /// Moves the faces of `sources` to `target` and removes the sources.
 pub fn merge_people(conn: &mut Connection, sources: &[i64], target: i64) -> Result<(), String> {
     let tx = conn.transaction().map_err(|e| format!("Begin merge: {e}"))?;
+    merge_people_in(&tx, sources, target)?;
+    tx.commit().map_err(|e| format!("Commit merge: {e}"))
+}
+
+/// [`merge_people`] inside the caller's transaction.
+pub fn merge_people_in(tx: &Connection, sources: &[i64], target: i64) -> Result<(), String> {
     for &source in sources.iter().filter(|&&s| s != target) {
         tx.execute("UPDATE faces SET person_id = ?1, confirmed = 1 WHERE person_id = ?2", (target, source))
             .and_then(|_| tx.execute("UPDATE OR IGNORE face_rejections SET person_id = ?1 WHERE person_id = ?2", (target, source)))
@@ -581,8 +587,7 @@ pub fn merge_people(conn: &mut Connection, sources: &[i64], target: i64) -> Resu
             .and_then(|_| tx.execute("DELETE FROM people WHERE id = ?1", [source]))
             .map_err(|e| format!("Merge people: {e}"))?;
     }
-    tidy_people(&tx)?;
-    tx.commit().map_err(|e| format!("Commit merge: {e}"))
+    tidy_people(tx)
 }
 
 /// Sets a birthday (`YYYY-MM-DD` or `--MM-DD`), or clears it.
@@ -630,7 +635,15 @@ pub fn name_face(conn: &mut Connection, face_id: i64, name: &str) -> Result<i64,
         return Err("A name is required".into());
     }
     let tx = conn.transaction().map_err(|e| format!("Begin name face: {e}"))?;
-    let person = match find_by_name(&tx, name, None)? {
+    let person = name_face_in(&tx, face_id, name)?;
+    tx.commit().map_err(|e| format!("Commit name face: {e}"))?;
+    Ok(person)
+}
+
+/// [`name_face`] inside the caller's transaction.
+pub fn name_face_in(tx: &Connection, face_id: i64, name: &str) -> Result<i64, String> {
+    let name = name.trim();
+    let person = match find_by_name(tx, name, None)? {
         Some(person) => person,
         None => {
             tx.execute(
@@ -644,8 +657,7 @@ pub fn name_face(conn: &mut Connection, face_id: i64, name: &str) -> Result<i64,
     tx.execute("DELETE FROM face_rejections WHERE face_id = ?1 AND person_id = ?2", (face_id, person))
         .and_then(|_| tx.execute("UPDATE faces SET person_id = ?1, confirmed = 1 WHERE id = ?2", (person, face_id)))
         .map_err(|e| format!("Name face: {e}"))?;
-    tidy_people(&tx)?;
-    tx.commit().map_err(|e| format!("Commit name face: {e}"))?;
+    tidy_people(tx)?;
     Ok(person)
 }
 
@@ -700,6 +712,8 @@ const FACE_TABLES_CLEAR: &str = "
     DELETE FROM faces;
     DELETE FROM people;
     DELETE FROM asset_analysis WHERE kind = 'faces';
+    DELETE FROM family_face_names;
+    DELETE FROM family_state WHERE field = 'faces';
 ";
 
 /// Deletes every face, person and face crop of the library.

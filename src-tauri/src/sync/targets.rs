@@ -17,6 +17,8 @@ use crate::{db, storage};
 
 pub const MARKER_FILE: &str = ".mygallery-target.json";
 pub const KIND_FOLDER: &str = "folder";
+/// The shared folder of a family library (see `family`).
+pub const KIND_FAMILY: &str = "family";
 
 #[derive(Serialize, Deserialize)]
 struct Marker {
@@ -32,6 +34,7 @@ pub struct Target {
     pub location: PathBuf,
     pub target_uuid: String,
     pub enabled: bool,
+    pub kind: String,
 }
 
 /// What the Storage settings show for each target.
@@ -87,10 +90,11 @@ fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Target> {
         location: PathBuf::from(row.get::<_, String>(2)?),
         target_uuid: row.get(3)?,
         enabled: row.get(4)?,
+        kind: row.get(5)?,
     })
 }
 
-const TARGET_COLUMNS: &str = "id, name, location, target_uuid, enabled";
+const TARGET_COLUMNS: &str = "id, name, location, target_uuid, enabled, kind";
 
 pub fn list(conn: &Connection) -> Result<Vec<Target>, String> {
     let mut stmt = conn
@@ -136,6 +140,10 @@ fn paths_overlap(a: &Path, b: &Path) -> bool {
 /// (e.g. the same NAS share re-added after reinstalling) keeps its identity and
 /// its existing copies are recorded, to be verified by the next sync.
 pub fn add(conn: &Connection, root: &Path, name: &str, location: &Path) -> Result<Target, String> {
+    add_of_kind(conn, root, name, location, KIND_FOLDER)
+}
+
+pub fn add_of_kind(conn: &Connection, root: &Path, name: &str, location: &Path, kind: &str) -> Result<Target, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Give the storage location a name".into());
@@ -164,12 +172,32 @@ pub fn add(conn: &Connection, root: &Path, name: &str, location: &Path) -> Resul
     conn.execute(
         "INSERT INTO storage_targets (name, kind, location, target_uuid, enabled, created_at)
          VALUES (?1, ?2, ?3, ?4, 1, ?5)",
-        (name, KIND_FOLDER, storage::path_string(location), &uuid, Local::now().to_rfc3339()),
+        (name, kind, storage::path_string(location), &uuid, Local::now().to_rfc3339()),
     )
     .map_err(|e| format!("Add target: {e}"))?;
     let target = get(conn, conn.last_insert_rowid())?.ok_or("Target missing after insert")?;
     record_existing_copies(conn, &target)?;
     Ok(target)
+}
+
+/// The target using this folder, if any.
+pub fn find_by_location(conn: &Connection, location: &Path) -> Result<Option<Target>, String> {
+    let Some(marker) = read_marker(location) else {
+        return Ok(None);
+    };
+    conn.query_row(
+        &format!("SELECT {TARGET_COLUMNS} FROM storage_targets WHERE target_uuid = ?1"),
+        [&marker.target_uuid],
+        from_row,
+    )
+    .optional()
+    .map_err(|e| format!("Read target: {e}"))
+}
+
+pub fn set_kind(conn: &Connection, id: i64, kind: &str) -> Result<(), String> {
+    conn.execute("UPDATE storage_targets SET kind = ?1 WHERE id = ?2", (kind, id))
+        .map(|_| ())
+        .map_err(|e| format!("Update target: {e}"))
 }
 
 /// Records originals already present on the target (same size) as
@@ -252,11 +280,14 @@ pub fn set_sync_result(conn: &Connection, id: i64, error: Option<&str>) -> Resul
 }
 
 pub fn statuses(conn: &Connection) -> Result<Vec<TargetStatus>, String> {
-    let total: i64 = conn
+    let (everyone, mine): (i64, i64) = conn
         .query_row(
-            "SELECT COUNT(*) FROM assets WHERE deleted_at IS NULL AND sha256 IS NOT NULL",
+            &format!(
+                "SELECT COUNT(*), COALESCE(SUM({}), 0) FROM assets a WHERE a.deleted_at IS NULL AND a.sha256 IS NOT NULL",
+                super::MINE
+            ),
             [],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(|e| format!("Count assets: {e}"))?;
     let mut stmt = conn
@@ -276,6 +307,7 @@ pub fn statuses(conn: &Connection) -> Result<Vec<TargetStatus>, String> {
                     location: PathBuf::from(row.get::<_, String>(3)?),
                     target_uuid: row.get(4)?,
                     enabled: row.get(5)?,
+                    kind: row.get(2)?,
                 },
                 row.get::<_, String>(2)?,
                 row.get::<_, Option<String>>(6)?,
@@ -289,6 +321,7 @@ pub fn statuses(conn: &Connection) -> Result<Vec<TargetStatus>, String> {
         let (target, kind, last_sync_at, last_error, verified) =
             row.map_err(|e| format!("Read target status: {e}"))?;
         let online = check_online(&target);
+        let total = if target.kind == KIND_FAMILY { everyone } else { mine };
         statuses.push(TargetStatus {
             id: target.id,
             name: target.name.clone(),

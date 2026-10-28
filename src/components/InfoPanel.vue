@@ -237,6 +237,10 @@ const exposureLine = computed(() =>
       <div v-if="exposureLine" class="info-muted">{{ exposureLine }}</div>
     </div>
 
+    <div v-if="asset.added_by" class="info-group">
+      <div class="info-muted">{{ $t("info.addedBy", { name: asset.added_by }) }}</div>
+    </div>
+
     <div v-if="targets.length > 0 || asset.offloaded" class="info-group">
       <div class="info-label">{{ $t("info.storage") }}</div>
       <div class="info-muted">{{ storageState }}</div>

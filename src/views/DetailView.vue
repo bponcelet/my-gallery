@@ -26,6 +26,8 @@ const total = ref<number | null>(null);
 const isLoading = ref(true);
 /** Source of the video element; offloaded videos are fetched first. */
 const videoSrc = ref<string | null>(null);
+/** Image shown, when fetched first (an offloaded item without a preview). */
+const fetchedDisplay = ref<string | null>(null);
 const mediaError = ref<string | null>(null);
 const previewFailed = ref(false);
 const showInfo = ref(true);
@@ -48,6 +50,7 @@ async function load() {
   asset.value = loaded;
   neighbors.value = around;
   void prepareVideo(loaded);
+  void prepareImage(loaded);
   total.value = count;
   isLoading.value = false;
   setSelection(loaded ? [loaded.id] : []);
@@ -71,6 +74,26 @@ async function prepareVideo(loaded: AssetSummary | null) {
     if (asset.value?.id === loaded.id) mediaError.value = String(error);
   }
 }
+
+async function prepareImage(loaded: AssetSummary | null) {
+  fetchedDisplay.value = null;
+  if (!loaded || loaded.media_type === "video" || loaded.display_ready) return;
+  try {
+    const path = await api.prepareDisplay(libraryPath.value ?? "", loaded.id);
+    if (asset.value?.id === loaded.id) fetchedDisplay.value = path;
+  } catch (error) {
+    if (asset.value?.id === loaded.id) mediaError.value = String(error);
+  }
+}
+
+/** The image to show: the thumbnail until a fetched image arrives. */
+const imageSrc = computed(() => {
+  const loaded = asset.value;
+  if (!loaded) return undefined;
+  if (loaded.display_ready) return fileSrc(loaded.display_path);
+  if (fetchedDisplay.value) return fileSrc(fetchedDisplay.value);
+  return loaded.thumb_path ? fileSrc(loaded.thumb_path, loaded.thumb_version) : undefined;
+});
 
 const heading = computed(() => asset.value?.title || asset.value?.file_name || "");
 const position = computed(() =>
@@ -219,7 +242,7 @@ onBeforeUnmount(() => {
           <img
             v-else-if="!previewFailed"
             :key="asset.id"
-            :src="fileSrc(asset.display_path)"
+            :src="imageSrc"
             :alt="asset.file_name"
             :style="mediaStyle"
             @error="previewFailed = true"

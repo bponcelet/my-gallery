@@ -7,8 +7,10 @@
 //! 1. verify: copies recorded but not yet checksum-verified
 //! 2. backup: every asset gets a verified copy on every enabled target
 //! 3. snapshot: the database is copied to each target for disaster recovery
+//!    (a family folder also exchanges changes with the family: `family`)
 //! 4. offload: originals marked for offload are removed locally, only when a
-//!    verified copy exists on a reachable target
+//!    verified copy exists on a reachable target; beyond the space allowed
+//!    on this computer, the oldest originals are marked for offload first
 //! 5. recall: offloaded originals marked to keep locally are downloaded
 
 pub mod targets;
@@ -20,11 +22,11 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{Condvar, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tauri::{Emitter, Manager};
 
-use crate::{config, db, faces, media, storage, thumbnails};
+use crate::{analysis::AnalysisEngine, config, db, faces, family, media, storage, thumbnails};
 use targets::Target;
 
 /// Background runs happen at least this often.
@@ -34,6 +36,19 @@ const SNAPSHOTS_KEPT: usize = 5;
 const SNAPSHOTS_DIR: &str = "library-snapshots";
 /// Local folder for originals fetched back from a target on demand.
 pub const CACHE_DIR: &str = "cache";
+/// Originals fetched on demand kept in the cache (least recently used first out).
+const CACHE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Items of this library's member: not received from another family member.
+pub(crate) const MINE: &str =
+    "(a.owner IS NULL OR a.owner = (SELECT value FROM meta WHERE key = 'family_member'))";
+
+/// Preferences of this computer that change what a run does.
+#[derive(Debug, Default, Clone)]
+pub struct SyncOptions {
+    /// Space allowed for originals in the library folder.
+    pub local_limit_bytes: Option<u64>,
+}
 
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct SyncStatus {
@@ -54,6 +69,9 @@ pub struct SyncReport {
     pub copied: u64,
     pub offloaded: u64,
     pub recalled: u64,
+    /// Items shared with the family, and received from it.
+    pub shared: u64,
+    pub received: u64,
     pub errors: Vec<String>,
 }
 
@@ -63,7 +81,7 @@ pub struct SyncReport {
 
 /// Copies `source` to `dest` through a temporary file, then checks the
 /// SHA-256 of what was written. Returns the size.
-fn copy_verified(source: &Path, dest: &Path, sha256: &str) -> Result<u64, String> {
+pub(crate) fn copy_verified(source: &Path, dest: &Path, sha256: &str) -> Result<u64, String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Create {}: {e}", parent.display()))?;
     }
@@ -98,7 +116,7 @@ fn verified_on(conn: &Connection, asset_id: i64) -> Result<Vec<(i64, String)>, S
 }
 
 /// First reachable target holding a verified copy, with the object path.
-fn reachable_copy(conn: &Connection, asset_id: i64, online: &[Target]) -> Result<Option<(Target, PathBuf)>, String> {
+pub(crate) fn reachable_copy(conn: &Connection, asset_id: i64, online: &[Target]) -> Result<Option<(Target, PathBuf)>, String> {
     for (target_id, key) in verified_on(conn, asset_id)? {
         if let Some(target) = online.iter().find(|t| t.id == target_id) {
             let path = targets::object_path(target, &key);
@@ -110,7 +128,7 @@ fn reachable_copy(conn: &Connection, asset_id: i64, online: &[Target]) -> Result
     Ok(None)
 }
 
-fn online_targets(conn: &Connection) -> Result<Vec<Target>, String> {
+pub(crate) fn online_targets(conn: &Connection) -> Result<Vec<Target>, String> {
     Ok(targets::list(conn)?
         .into_iter()
         .filter(|target| targets::check_online(target).is_ok())
@@ -138,12 +156,14 @@ pub fn local_original(conn: &Connection, root: &Path, asset_id: i64) -> Result<P
     }
     let cached = storage::resolve(&root.join(CACHE_DIR), &targets::object_key(&sha256, &original_key)?);
     if cached.is_file() {
+        touch(&cached);
         return Ok(cached);
     }
     let online = online_targets(conn)?;
     match reachable_copy(conn, asset_id, &online)? {
         Some((_, source)) => {
             copy_verified(&source, &cached, &sha256)?;
+            touch(&cached);
             Ok(cached)
         }
         None => {
@@ -157,6 +177,123 @@ pub fn local_original(conn: &Connection, root: &Path, asset_id: i64) -> Result<P
             ))
         }
     }
+}
+
+/// Marks a cached file as just used (copies keep the source's dates).
+fn touch(path: &Path) {
+    if let Ok(file) = fs::File::options().write(true).open(path) {
+        let _ = file.set_modified(SystemTime::now());
+    }
+}
+
+/// Removes the least recently used cached originals beyond `limit` bytes.
+pub fn trim_cache(root: &Path, limit: u64) -> Result<u64, String> {
+    fn walk(dir: &Path, files: &mut Vec<(SystemTime, u64, PathBuf)>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            match entry.metadata() {
+                Ok(meta) if meta.is_dir() => walk(&path, files),
+                Ok(meta) => files.push((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len(), path)),
+                Err(_) => {}
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&root.join(CACHE_DIR), &mut files);
+    let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
+    files.sort();
+    let mut removed = 0;
+    for (_, size, path) in files {
+        if total <= limit {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            total -= size;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Local path of the image the viewer displays. An offloaded item without a
+/// local preview gets one: copied from the storage location when it has one
+/// (family folders keep previews), otherwise made from the original, or the
+/// original itself when the viewer can show it.
+pub fn local_display(conn: &Connection, root: &Path, asset_id: i64) -> Result<PathBuf, String> {
+    let (sha256, original_key, offloaded, preview): (String, String, bool, Option<String>) = conn
+        .query_row(
+            "SELECT a.sha256, a.original_key, a.offloaded,
+                    (SELECT rel_path FROM asset_variants v WHERE v.asset_id = a.id AND v.variant_type = 'preview')
+             FROM assets a WHERE a.id = ?1",
+            [asset_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()
+        .map_err(|e| format!("Read asset: {e}"))?
+        .ok_or_else(|| format!("Asset {asset_id} not found"))?;
+    if let Some(path) = preview.map(|key| storage::resolve(root, &key)).filter(|path| path.is_file()) {
+        return Ok(path);
+    }
+    if !offloaded {
+        return Ok(storage::resolve(root, &original_key));
+    }
+    let key = storage::preview_key(&sha256)?;
+    let local = storage::resolve_for_write(root, &key)?;
+    for target in online_targets(conn)? {
+        let remote = storage::resolve(&target.location, &key);
+        if remote.is_file() && fs::copy(&remote, &local).is_ok() {
+            crate::assets::set_variant(conn, asset_id, "preview", &key)?;
+            return Ok(local);
+        }
+    }
+    let original = local_original(conn, root, asset_id)?;
+    if !media::needs_preview(&original) {
+        return Ok(original);
+    }
+    let key = thumbnails::write_preview_for(&sha256, &original, root)?;
+    crate::assets::set_variant(conn, asset_id, "preview", &key)?;
+    Ok(storage::resolve(root, &key))
+}
+
+/// Marks originals for offload, oldest first (favorites last), until the
+/// originals in the library folder fit in `limit` bytes. Only originals with
+/// a verified copy are chosen.
+pub fn offload_beyond(conn: &Connection, limit: u64) -> Result<u64, String> {
+    let local = summary(conn)?.local_bytes.max(0) as u64;
+    if local <= limit {
+        return Ok(0);
+    }
+    let candidates: Vec<(i64, i64)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT a.id, COALESCE(a.file_size, 0) FROM assets a
+                 WHERE a.offloaded = 0 AND a.offload_requested = 0 AND a.deleted_at IS NULL
+                   AND substr(a.original_key, 1, 10) = 'originals/'
+                   AND EXISTS (SELECT 1 FROM asset_copies c WHERE c.asset_id = a.id AND c.verified_at IS NOT NULL)
+                 ORDER BY a.favorite, COALESCE(a.captured_at, a.imported_at, ''), a.id",
+            )
+            .map_err(|e| format!("Prepare offload candidates: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| format!("Query offload candidates: {e}"))?;
+        rows.collect::<Result<_, _>>()
+            .map_err(|e| format!("Read offload candidate: {e}"))?
+    };
+    let mut excess = local - limit;
+    let mut marked = 0;
+    for (asset_id, size) in candidates {
+        if excess == 0 {
+            break;
+        }
+        conn.execute("UPDATE assets SET offload_requested = 1 WHERE id = ?1", [asset_id])
+            .map_err(|e| format!("Mark for offload: {e}"))?;
+        excess = excess.saturating_sub(size.max(0) as u64);
+        marked += 1;
+    }
+    Ok(marked)
 }
 
 pub fn clear_cache(root: &Path) -> Result<(), String> {
@@ -216,13 +353,13 @@ pub fn summary(conn: &Connection) -> Result<StorageSummary, String> {
 // Reconciliation
 // ---------------------------------------------------------------------------
 
-struct Progress<'a, F: FnMut(&SyncStatus)> {
+pub(crate) struct Progress<'a, F: FnMut(&SyncStatus)> {
     status: SyncStatus,
     emit: &'a mut F,
 }
 
 impl<F: FnMut(&SyncStatus)> Progress<'_, F> {
-    fn phase(&mut self, phase: &str, target: Option<&str>, total: u64) {
+    pub(crate) fn phase(&mut self, phase: &str, target: Option<&str>, total: u64) {
         self.status.phase = phase.into();
         self.status.target = target.map(str::to_string);
         self.status.done = 0;
@@ -231,7 +368,7 @@ impl<F: FnMut(&SyncStatus)> Progress<'_, F> {
         (self.emit)(&self.status);
     }
 
-    fn step(&mut self, current: &str) {
+    pub(crate) fn step(&mut self, current: &str) {
         self.status.done += 1;
         self.status.current = Some(current.to_string());
         (self.emit)(&self.status);
@@ -280,19 +417,33 @@ fn verify_pending(conn: &Connection, target: &Target, progress: &mut Progress<im
     Ok(())
 }
 
-fn back_up(conn: &Connection, root: &Path, target: &Target, progress: &mut Progress<impl FnMut(&SyncStatus)>, report: &mut SyncReport) -> Result<(), String> {
+/// Copies originals missing on `target`: from the library folder, or for
+/// offloaded originals from another reachable target.
+fn back_up(conn: &Connection, root: &Path, target: &Target, online: &[Target], progress: &mut Progress<impl FnMut(&SyncStatus)>, report: &mut SyncReport) -> Result<(), String> {
+    // Personal locations hold this member's items; the family folder everyone's.
     let missing: Vec<(i64, String, String, String)> = query_pairs(
         conn,
-        "SELECT a.id, a.sha256, a.original_key, a.file_name FROM assets a
-         WHERE a.deleted_at IS NULL AND a.sha256 IS NOT NULL AND a.offloaded = 0
-           AND NOT EXISTS (SELECT 1 FROM asset_copies c WHERE c.asset_id = a.id AND c.target_id = ?1)
-         ORDER BY a.id",
-        [target.id],
+        &format!(
+            "SELECT a.id, a.sha256, a.original_key, a.file_name FROM assets a
+             WHERE a.deleted_at IS NULL AND a.sha256 IS NOT NULL AND (?2 OR {MINE})
+               AND NOT EXISTS (SELECT 1 FROM asset_copies c WHERE c.asset_id = a.id AND c.target_id = ?1)
+             ORDER BY a.id"
+        ),
+        (target.id, target.kind == targets::KIND_FAMILY),
     )?;
+    let others: Vec<Target> = online.iter().filter(|t| t.id != target.id).cloned().collect();
     progress.phase("backup", Some(&target.name), missing.len() as u64);
     for (asset_id, sha256, original_key, file_name) in missing {
         progress.step(&file_name);
-        let source = storage::resolve(root, &original_key);
+        let local = storage::resolve(root, &original_key);
+        let source = if local.is_file() {
+            local
+        } else {
+            match reachable_copy(conn, asset_id, &others)? {
+                Some((_, remote)) => remote,
+                None => continue, // Offloaded to a location that is not reachable now.
+            }
+        };
         let result = targets::object_key(&sha256, &original_key).and_then(|key| {
             let dest = targets::object_path(target, &key);
             // Content-addressed: an identical file may already be there.
@@ -426,7 +577,7 @@ fn snapshot(conn: &Connection, target: &Target) -> Result<(), String> {
 }
 
 /// One full pass over all targets. `emit` receives progress updates.
-pub fn reconcile(conn: &Connection, root: &Path, mut emit: impl FnMut(&SyncStatus)) -> Result<SyncReport, String> {
+pub fn reconcile(conn: &Connection, root: &Path, options: &SyncOptions, mut emit: impl FnMut(&SyncStatus)) -> Result<SyncReport, String> {
     let mut report = SyncReport::default();
     let mut progress = Progress {
         status: SyncStatus { running: true, ..Default::default() },
@@ -442,7 +593,12 @@ pub fn reconcile(conn: &Connection, root: &Path, mut emit: impl FnMut(&SyncStatu
     for target in &online {
         let errors_before = report.errors.len();
         verify_pending(conn, target, &mut progress, &mut report)?;
-        back_up(conn, root, target, &mut progress, &mut report)?;
+        back_up(conn, root, target, &online, &mut progress, &mut report)?;
+        if target.kind == targets::KIND_FAMILY {
+            if let Err(err) = family::exchange(conn, root, target, &mut progress, &mut report) {
+                report.errors.push(format!("{}: {err}", target.name));
+            }
+        }
         progress.phase("snapshot", Some(&target.name), 1);
         if let Err(err) = snapshot(conn, target) {
             report.errors.push(format!("{}: {err}", target.name));
@@ -451,8 +607,12 @@ pub fn reconcile(conn: &Connection, root: &Path, mut emit: impl FnMut(&SyncStatu
         let summary = (failures > 0).then(|| format!("{failures} item(s) could not be backed up"));
         targets::set_sync_result(conn, target.id, summary.as_deref())?;
     }
+    if let Some(limit) = options.local_limit_bytes {
+        offload_beyond(conn, limit)?;
+    }
     offload(conn, root, &online, &mut progress, &mut report)?;
     recall(conn, root, &online, &mut progress, &mut report)?;
+    trim_cache(root, CACHE_LIMIT)?;
     Ok(report)
 }
 
@@ -490,8 +650,17 @@ fn run_once(app: &tauri::AppHandle) -> Result<SyncReport, String> {
     if targets::list(&conn)?.is_empty() {
         return Ok(SyncReport::default());
     }
+    let settings = config::settings(app)?;
+    let options = SyncOptions {
+        local_limit_bytes: (settings.local_originals_gb > 0).then(|| u64::from(settings.local_originals_gb) * 1_000_000_000),
+    };
     let engine = app.state::<SyncEngine>();
-    reconcile(&conn, &root, |status| engine.set_status(app, status.clone()))
+    let report = reconcile(&conn, &root, &options, |status| engine.set_status(app, status.clone()))?;
+    if report.received > 0 {
+        // New family items to analyze.
+        app.state::<AnalysisEngine>().wake();
+    }
+    Ok(report)
 }
 
 /// Starts the background thread: runs at startup, when woken, and every

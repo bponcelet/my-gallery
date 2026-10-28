@@ -49,6 +49,11 @@ pub struct AssetSummary {
     /// Nearest named place (city) and its ISO country code.
     pub place_name: Option<String>,
     pub country_code: Option<String>,
+    /// Family member who shared the item.
+    pub added_by: Option<String>,
+    /// The display image is on this computer (otherwise it is fetched first:
+    /// an offloaded item without a preview).
+    pub display_ready: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -102,6 +107,8 @@ pub enum AssetScope {
     Person { person_id: i64 },
     Event { event_id: i64 },
     Trip { trip_id: i64 },
+    /// Items of a family member (`family_members.id`).
+    Member { member_id: i64 },
 }
 
 /// Additional filter from the "Filter By" menu.

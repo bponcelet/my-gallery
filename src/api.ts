@@ -14,7 +14,8 @@ export type AssetScope =
   | { kind: "import"; import_id: number }
   | { kind: "person"; person_id: number }
   | { kind: "event"; event_id: number }
-  | { kind: "trip"; trip_id: number };
+  | { kind: "trip"; trip_id: number }
+  | { kind: "member"; member_id: number };
 
 export type MediaFilter = "all" | "favorites" | "photos" | "videos" | "offloaded" | "not_backed_up";
 
@@ -81,6 +82,10 @@ export type AssetSummary = {
   longitude: number | null;
   place_name: string | null;
   country_code: string | null;
+  /** Family member who shared the item. */
+  added_by: string | null;
+  /** False when the display image must be fetched first (`prepareDisplay`). */
+  display_ready: boolean;
 };
 
 export type TargetStatus = {
@@ -99,7 +104,7 @@ export type TargetStatus = {
 
 export type SyncStatus = {
   running: boolean;
-  phase: "verify" | "backup" | "snapshot" | "offload" | "recall" | "idle" | "";
+  phase: "verify" | "backup" | "share" | "receive" | "snapshot" | "offload" | "recall" | "idle" | "";
   target: string | null;
   done: number;
   total: number;
@@ -163,6 +168,27 @@ export type Settings = {
   analyze_on_battery: boolean;
   content_search: boolean;
   people: boolean;
+  /** Space for originals on this computer in GB (0: no limit). */
+  local_originals_gb: number;
+};
+
+export type FamilyMember = {
+  id: number;
+  name: string;
+  is_me: boolean;
+  items: number;
+};
+
+export type FamilyStatus = {
+  joined: boolean;
+  name: string | null;
+  folder: string | null;
+  online: boolean;
+  offline_reason: string | null;
+  members: FamilyMember[];
+  /** Items of this library not shared yet (waiting for their backup). */
+  waiting: number;
+  last_exchange_at: string | null;
 };
 
 export type PersonSummary = {
@@ -649,6 +675,15 @@ export const api = {
     invoke<string>("fetch_original", { libraryPath, assetId }),
   clearOriginalCache: (libraryPath: string) =>
     invoke<void>("clear_original_cache", { libraryPath }),
+  prepareDisplay: (libraryPath: string, assetId: number) =>
+    invoke<string>("prepare_display", { libraryPath, assetId }),
+
+  familyStatus: (libraryPath: string) => invoke<FamilyStatus>("family_status", { libraryPath }),
+  /** Name of the family already set up in a folder, if any. */
+  familyInFolder: (folder: string) => invoke<string | null>("family_in_folder", { folder }),
+  joinFamily: (libraryPath: string, folder: string, memberName: string, familyName: string) =>
+    invoke<FamilyStatus>("join_family", { libraryPath, folder, memberName, familyName }),
+  leaveFamily: (libraryPath: string) => invoke<number>("leave_family", { libraryPath }),
 
   scanPhotosLibrary: (photosPath: string) =>
     invoke<PhotosLibrarySummary>("scan_photos_library", { photosPath }),

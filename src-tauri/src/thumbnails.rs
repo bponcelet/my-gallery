@@ -94,28 +94,34 @@ fn record_thumbnails(conn: &Connection, asset_id: i64, keys: &(String, String)) 
 pub fn rotate(conn: &mut Connection, root: &Path, asset_ids: &[i64], quarters: i64) -> Result<(), String> {
     let tx = conn.transaction().map_err(|e| format!("Begin rotate: {e}"))?;
     for asset_id in asset_ids {
-        tx.execute(
-            "UPDATE assets SET rotation = ((rotation + ?1) % 4 + 4) % 4, thumb_version = thumb_version + 1 WHERE id = ?2",
-            (quarters, asset_id),
-        )
-        .map_err(|e| format!("Update rotation: {e}"))?;
-        let mut stmt = tx
-            .prepare_cached(
-                "SELECT rel_path FROM asset_variants WHERE asset_id = ?1 AND variant_type IN ('small_thumb', 'medium_thumb')",
-            )
-            .map_err(|e| format!("Prepare thumbnails: {e}"))?;
-        let keys: Vec<String> = stmt
-            .query_map([asset_id], |row| row.get(0))
-            .map_err(|e| format!("Query thumbnails: {e}"))?
-            .collect::<Result<_, _>>()
-            .map_err(|e| format!("Read thumbnail: {e}"))?;
-        for key in keys {
-            let path = storage::resolve(root, &key);
-            let image = image::open(&path).map_err(|e| format!("Open {}: {e}", path.display()))?;
-            media::write_jpeg(&media::rotate_quarters(image, quarters), &path, 90)?;
-        }
+        rotate_in(&tx, root, *asset_id, quarters)?;
     }
     tx.commit().map_err(|e| format!("Commit rotate: {e}"))
+}
+
+/// Rotates one asset inside the caller's transaction.
+pub fn rotate_in(tx: &Connection, root: &Path, asset_id: i64, quarters: i64) -> Result<(), String> {
+    tx.execute(
+        "UPDATE assets SET rotation = ((rotation + ?1) % 4 + 4) % 4, thumb_version = thumb_version + 1 WHERE id = ?2",
+        (quarters, asset_id),
+    )
+    .map_err(|e| format!("Update rotation: {e}"))?;
+    let mut stmt = tx
+        .prepare_cached(
+            "SELECT rel_path FROM asset_variants WHERE asset_id = ?1 AND variant_type IN ('small_thumb', 'medium_thumb')",
+        )
+        .map_err(|e| format!("Prepare thumbnails: {e}"))?;
+    let keys: Vec<String> = stmt
+        .query_map([asset_id], |row| row.get(0))
+        .map_err(|e| format!("Query thumbnails: {e}"))?
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("Read thumbnail: {e}"))?;
+    for key in keys {
+        let path = storage::resolve(root, &key);
+        let image = image::open(&path).map_err(|e| format!("Open {}: {e}", path.display()))?;
+        media::write_jpeg(&media::rotate_quarters(image, quarters), &path, 90)?;
+    }
+    Ok(())
 }
 
 /// Assets without thumbnails that the webview should try to render

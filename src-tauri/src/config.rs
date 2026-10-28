@@ -35,6 +35,9 @@ pub struct Settings {
     pub content_search: bool,
     /// Recognize faces and group them into People (biometric data, off by default).
     pub people: bool,
+    /// Space for originals on this computer, in GB (0: no limit). Beyond it,
+    /// the oldest originals with a copy on a storage location are offloaded.
+    pub local_originals_gb: u32,
 }
 
 impl Default for Settings {
@@ -51,6 +54,7 @@ impl Default for Settings {
             analyze_on_battery: false,
             content_search: false,
             people: false,
+            local_originals_gb: 0,
         }
     }
 }

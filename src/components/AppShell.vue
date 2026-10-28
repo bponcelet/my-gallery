@@ -23,6 +23,7 @@ import { selectedIds } from "../stores/selection";
 import { loadSettings, settings } from "../stores/settings";
 import { startRoute } from "../stores/view";
 import { activityLabel, refreshStorage, syncStatus, watchSync } from "../stores/storage";
+import { family, refreshFamily } from "../stores/family";
 import { analysisLabel, analysisStatus, watchAnalysis } from "../stores/analysis";
 import { refreshImportJobs, watchImportJobs } from "../stores/importJobs";
 import ImportJobsPanel from "./ImportJobsPanel.vue";
@@ -48,6 +49,17 @@ const navigation = computed(() => [
       { label: t("nav.imports"), to: "/imports" },
     ],
   },
+  ...(family.value?.joined
+    ? [
+        {
+          label: family.value.name ?? t("nav.sectionFamily"),
+          items: family.value.members.map((member) => ({
+            label: member.is_me ? t("nav.familyMe", { name: member.name }) : member.name,
+            to: `/member/${member.id}`,
+          })),
+        },
+      ]
+    : []),
   {
     label: t("nav.sectionMediaTypes"),
     items: [
@@ -138,6 +150,7 @@ onMounted(async () => {
     showNotice(t("actions.purged", purged));
   }
   void watchSync();
+  void refreshFamily();
   void watchAnalysis();
   void watchImportJobs();
   if (route.name !== "import" && route.name !== "settings") {

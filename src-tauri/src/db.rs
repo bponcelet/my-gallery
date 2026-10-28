@@ -11,7 +11,7 @@ use std::{collections::HashSet, fs, path::Path, time::Duration};
 use crate::{fts, media, storage};
 
 pub const DB_FILE: &str = "library.sqlite";
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 const BACKUPS_DIR: &str = "backups";
 
 /// Opens (creating if needed) the database of a library and migrates it.
@@ -97,6 +97,7 @@ fn migrate(conn: &Connection, library_root: &Path) -> Result<(), String> {
             13 => migrate_v13_import_jobs(&tx)?,
             14 => migrate_v14_visible_timeline_index(&tx)?,
             15 => migrate_v15_duplicates(&tx)?,
+            16 => migrate_v16_family(&tx)?,
             _ => return Err(format!("Unknown schema version {next}")),
         }
         tx.execute_batch(&format!("PRAGMA user_version = {next}"))
@@ -572,9 +573,6 @@ fn migrate_v13_import_jobs(conn: &Connection) -> Result<(), String> {
     .map_err(|e| format!("Add import jobs: {e}"))
 }
 
-/// Index of the visible items in timeline order: counting them and finding a
-/// page of the grid read only the index (no table rows), which keeps deep
-/// scrolling fast in large libraries.
 /// Fingerprints of items, pairs of duplicates and the pairs that are not.
 fn migrate_v15_duplicates(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
@@ -600,12 +598,52 @@ fn migrate_v15_duplicates(conn: &Connection) -> Result<(), String> {
     .map_err(|e| format!("Add duplicates tables: {e}"))
 }
 
+/// Index of the visible items in timeline order: counting them and finding a
+/// page of the grid read only the index (no table rows), which keeps deep
+/// scrolling fast in large libraries.
 fn migrate_v14_visible_timeline_index(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_assets_visible_timeline
            ON assets(COALESCE(captured_at, imported_at, ''), id) WHERE deleted_at IS NULL AND hidden = 0;",
     )
     .map_err(|e| format!("Add visible timeline index: {e}"))
+}
+
+/// Family library: who shared each item, stable album ids, the last synced
+/// value of each shared field, members, and the names of faces received
+/// from the family.
+fn migrate_v16_family(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "
+        ALTER TABLE assets ADD COLUMN owner TEXT;
+        CREATE INDEX IF NOT EXISTS idx_assets_owner ON assets(owner);
+        ALTER TABLE albums ADD COLUMN uuid TEXT;
+        CREATE TABLE IF NOT EXISTS family_state (
+          item TEXT NOT NULL,
+          field TEXT NOT NULL,
+          value TEXT,
+          stamp TEXT NOT NULL,
+          PRIMARY KEY (item, field)
+        );
+        CREATE TABLE IF NOT EXISTS family_members (
+          id INTEGER PRIMARY KEY,
+          member TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          seq INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS family_face_names (
+          id INTEGER PRIMARY KEY,
+          item TEXT NOT NULL,
+          x REAL NOT NULL,
+          y REAL NOT NULL,
+          width REAL NOT NULL,
+          height REAL NOT NULL,
+          name TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_family_face_names_item ON family_face_names(item);
+        ",
+    )
+    .map_err(|e| format!("Add family tables: {e}"))
 }
 
 /// Random-enough identifier (hex) without an extra dependency.

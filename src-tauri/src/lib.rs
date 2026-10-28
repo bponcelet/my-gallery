@@ -9,6 +9,7 @@ mod duplicates;
 mod events;
 mod export;
 mod faces;
+mod family;
 mod fts;
 mod import;
 mod import_jobs;
@@ -90,6 +91,11 @@ pub fn run() {
             commands::rebuild_thumbnails,
             commands::export_assets,
             commands::list_storage_targets,
+            commands::prepare_display,
+            commands::family_status,
+            commands::family_in_folder,
+            commands::join_family,
+            commands::leave_family,
             commands::add_storage_target,
             commands::update_storage_target,
             commands::remove_storage_target,

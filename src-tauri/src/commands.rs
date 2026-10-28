@@ -22,6 +22,7 @@ use crate::{
     model_store::{self, ModelDownloads, ModelInfo, ModelProgress},
     semantic,
     faces::{self, AssetFace, PersonSummary},
+    family::{self, FamilyStatus},
     events::{self, trips::{self, TripSummary}, EventSummary},
     sharing::{self, gallery::GalleryText, Automation, PersonGroup, ShareMethod, SharePack, ShareSuggestion},
     models::{
@@ -575,9 +576,58 @@ pub async fn fetch_original(library_path: String, asset_id: i64) -> Result<Strin
     .await
 }
 
+/// Local path of the image the viewer shows, fetched first when needed.
+#[tauri::command]
+pub async fn prepare_display(library_path: String, asset_id: i64) -> Result<String, String> {
+    blocking(move || {
+        let root = PathBuf::from(library_path);
+        sync::local_display(&db::open(&root)?, &root, asset_id).map(|path| storage::path_string(&path))
+    })
+    .await
+}
+
 #[tauri::command(async)]
 pub fn clear_original_cache(library_path: String) -> Result<(), String> {
     sync::clear_cache(&PathBuf::from(library_path))
+}
+
+// ---------------------------------------------------------------------------
+// Family library
+// ---------------------------------------------------------------------------
+
+#[tauri::command(async)]
+pub fn family_status(library_path: String) -> Result<FamilyStatus, String> {
+    family::status(&db::open(&PathBuf::from(library_path))?)
+}
+
+/// Name of the family already set up in a folder, if any.
+#[tauri::command(async)]
+pub fn family_in_folder(folder: String) -> Option<String> {
+    family::family_in(&PathBuf::from(folder))
+}
+
+#[tauri::command(async)]
+pub fn join_family(
+    engine: State<'_, SyncEngine>,
+    library_path: String,
+    folder: String,
+    member_name: String,
+    family_name: String,
+) -> Result<FamilyStatus, String> {
+    let root = PathBuf::from(library_path);
+    let status = family::join(&db::open(&root)?, &root, &PathBuf::from(folder), &member_name, &family_name)?;
+    engine.wake();
+    Ok(status)
+}
+
+/// Leaves the family; returns how many items of the others left the library.
+#[tauri::command]
+pub async fn leave_family(library_path: String) -> Result<u64, String> {
+    blocking(move || {
+        let root = PathBuf::from(library_path);
+        family::leave(&mut db::open(&root)?, &root)
+    })
+    .await
 }
 
 // ---------------------------------------------------------------------------

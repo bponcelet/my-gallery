@@ -33,6 +33,7 @@ const router = createRouter({
     { path: "/people", name: "people", component: PeopleView },
     { path: "/duplicates", name: "duplicates", component: DuplicatesView },
     { path: "/people/:id", name: "person", component: PhotosView, meta: { scope: "person" } },
+    { path: "/member/:id", name: "member", component: PhotosView, meta: { scope: "member" } },
     { path: "/imports/:id", name: "import-session", component: PhotosView, meta: { scope: "import" } },
     { path: "/detail/:id", name: "detail", component: DetailView },
     { path: "/import", name: "import", component: ImportView },

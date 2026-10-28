@@ -3,13 +3,14 @@ import { computed, ref } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { api, type StorageSummary, type SyncStatus, type TargetStatus } from "../api";
 import { t } from "../i18n";
+import { refreshFamily } from "./family";
 import { libraryPath, notifyLibraryChanged } from "./library";
 
 export const targets = ref<TargetStatus[]>([]);
 export const summary = ref<StorageSummary | null>(null);
 export const syncStatus = ref<SyncStatus | null>(null);
 
-const PHASES = ["verify", "backup", "snapshot", "offload", "recall"];
+const PHASES = ["verify", "backup", "share", "receive", "snapshot", "offload", "recall"];
 
 /** One-line activity text for the sidebar. */
 export const activityLabel = computed(() => {
@@ -46,7 +47,7 @@ export async function watchSync() {
     const wasRunning = syncStatus.value?.running ?? false;
     syncStatus.value = event.payload;
     if (wasRunning && !event.payload.running) {
-      await refreshStorage();
+      await Promise.all([refreshStorage(), refreshFamily()]);
       await notifyLibraryChanged();
     }
   });

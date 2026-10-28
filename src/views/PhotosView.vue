@@ -56,6 +56,7 @@ import {
   tripTitle,
 } from "../stores/events";
 import { browseQuery, browseReturnPath } from "../stores/selection";
+import { family } from "../stores/family";
 import { mapGroup } from "../stores/mapGroup";
 import { MAX_TILE_SIZE, MIN_TILE_SIZE, settings, updateSettings } from "../stores/settings";
 import { libraryMode, selectAllRequests, type LibraryMode as ViewMode } from "../stores/view";
@@ -82,6 +83,8 @@ const scope = computed<AssetScope | null>(() => {
       return Number.isNaN(routeId.value) ? null : { kind: "event", event_id: routeId.value };
     case "trip":
       return Number.isNaN(routeId.value) ? null : { kind: "trip", trip_id: routeId.value };
+    case "member":
+      return Number.isNaN(routeId.value) ? null : { kind: "member", member_id: routeId.value };
     case "map":
       return { kind: "library" };
     default:
@@ -135,6 +138,9 @@ const title = computed(() => {
   if (scopeKind.value === "trip") return trip.value ? tripTitle(trip.value) : t("events.trip");
   if (scopeKind.value === "import") return importLabel.value || t("photos.import");
   if (scopeKind.value === "map") return mapGroup.value.title;
+  if (scopeKind.value === "member") {
+    return family.value?.members.find((member) => member.id === routeId.value)?.name ?? t("nav.sectionFamily");
+  }
   return t((route.meta.titleKey as string | undefined) ?? "nav.library");
 });
 

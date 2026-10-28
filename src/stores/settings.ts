@@ -18,6 +18,7 @@ export const settings = ref<Settings>({
   analyze_on_battery: false,
   content_search: false,
   people: false,
+  local_originals_gb: 0,
 });
 
 export async function loadSettings() {
